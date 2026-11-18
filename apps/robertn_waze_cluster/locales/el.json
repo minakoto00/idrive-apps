@@ -164,6 +164,15 @@
     "These settings need a compatible Android Auto patch. Check the status above.": "Απαιτείται συμβατή διόρθωση Android Auto. Ελέγξτε την κατάσταση πιο πάνω.",
     "Shown by the cluster": "Εμφανίζεται από τον πίνακα οργάνων",
     "Hide HUD map in Sport mode": "Απόκρυψη χάρτη στο HUD σε λειτουργία Sport",
-    "Hidden in Sport mode": "Κρυμμένος σε λειτουργία Sport"
+    "Hidden in Sport mode": "Κρυμμένος σε λειτουργία Sport",
+    "Turn card on HUD": "Οδηγίες στροφής στο HUD",
+    "Turn card size: {0}": "Μέγεθος οδηγιών στροφής: {0}",
+    "Map height with turn card: {0}": "Ύψος χάρτη με οδηγίες στροφής: {0}",
+    "Turn card position: {0}": "Θέση οδηγιών στροφής: {0}",
+    "Move turn card left": "Μετακίνηση οδηγιών στροφής αριστερά",
+    "Move turn card right": "Μετακίνηση οδηγιών στροφής δεξιά",
+    "Move turn card up": "Μετακίνηση οδηγιών στροφής πάνω",
+    "Move turn card down": "Μετακίνηση οδηγιών στροφής κάτω",
+    "Reset turn card position": "Επαναφορά θέσης οδηγιών στροφής"
   }
 }

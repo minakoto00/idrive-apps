@@ -63,6 +63,8 @@ make -C native/waze-on-cluster test test-x86 target
 node apps/robertn_waze_cluster/tools/test_control.js
 node apps/robertn_waze_cluster/tools/test_page.js
 node apps/robertn_waze_cluster/tools/test_drive_mode.js
+node apps/robertn_waze_cluster/tools/test_turn_decode.js
+node apps/robertn_waze_cluster/tools/test_turn_guide.js
 node apps/robertn_waze_cluster/tools/test_i18n.js
 node release/test/release_test.js
 node release/release.js check                         # reproducible artifacts
@@ -83,5 +85,6 @@ keep their own licenses: the RAMSES and vsomeip interfaces in cluster-render
 card's Roboto glyphs and the HUD turn card's Material Symbols icons in
 waze-on-cluster (Apache-2.0,
 [`native/waze-on-cluster/LICENSES/Apache-2.0.txt`](native/waze-on-cluster/LICENSES/Apache-2.0.txt),
-installed with the tool), its Noto Sans glyphs (OFL-1.1), Project Nayuki's QR code generator in
+installed with the tool), its Noto Sans glyphs (OFL-1.1), Project Nayuki's QR code generator and
+the guidance decoder ported from idrive7-apps' Redline in
 robertn_waze_cluster (MIT).

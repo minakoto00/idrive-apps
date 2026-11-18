@@ -13,7 +13,11 @@
     "src/qrcodegen.js",
     "src/profile_sync.js",
     "src/previews.js",
-    "src/drive_mode.js"
+    "src/drive_mode.js",
+    "src/render_link.js",
+    "src/turn_decode.js",
+    "src/lane_reader.js",
+    "src/turn_guide.js"
   ],
   "onDemand": [
     "src/qrcodegen.js"

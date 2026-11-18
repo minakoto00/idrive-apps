@@ -9,6 +9,7 @@
  */
 const assert = require('assert');
 const { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD } = require('../src/profile_sync.js');
+const { RenderLink } = require('../src/render_link.js');
 const { WazeClusterControl, renderCommands } = require('../src/waze_cluster_control.js');
 const { testDir, sleep, until, FakeRender, FakePatch } = require('./fakes.js');
 
@@ -269,7 +270,8 @@ async function main() {
         await until('B in effect', () => sync.profile === 'driverB' && sync.own === false);
         await until('render moved', () => render.received.length === 3);
         assert.deepStrictEqual(render.received, [{ cmd: 'cluster', on: '1' }, { cmd: 'hud', on: '0' },
-            { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0', hud_hide_sport: '0' }]);
+            { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0', hud_hide_sport: '0',
+            hud_card: '0', hud_card_pct: '100', hud_card_x: '0', hud_card_y: '0', hud_card_crop: '20' }]);
         await until('short connection closed', () => render._clients.size === 0);
     });
     render.received.length = 0;
@@ -414,6 +416,28 @@ async function main() {
         const old = settings(1, 1, 0, 0, 0, 0);
         assert.deepStrictEqual(renderCommands(Object.assign({}, old, { hud_hide_sport: 1 }))[2], Object.assign({}, sent, { hud_hide_sport: '1' }));
         assert.deepStrictEqual(renderCommands(old)[2], sent);
+    });
+    await check('the HUD\'s turn card and the map\'s height with it go to the render with a profile\'s settings; a patchd before them: the render not told them', async () => {
+        const sent = { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0' };
+        const old = settings(1, 1, 0, 0, 0, 0);
+        const card = { hud_card: 1, hud_card_pct: 120, hud_card_x: 30, hud_card_y: -20 };
+        const told = { hud_card: '1', hud_card_pct: '120', hud_card_x: '30', hud_card_y: '-20' };
+        assert.deepStrictEqual(renderCommands(Object.assign({}, old, card, { hud_card_crop: 35 }))[2], Object.assign({}, sent, told, { hud_card_crop: '35' }));
+        assert.deepStrictEqual(renderCommands(Object.assign({}, old, card))[2], Object.assign({}, sent, told));
+        assert.deepStrictEqual(renderCommands(old)[2], sent);
+    });
+    await check('with the page closed and the app\'s background connection up, a profile\'s settings go through it, no connection of their own', async () => {
+        const link = new RenderLink({ path: RSOCK, retryMs: 50 });
+        link.open();
+        await until('the background connection up', () => link.connected());
+        const linked = new ProfileSync({ link, readProfile: () => Promise.resolve('driverA'), patchPath: PSOCK, renderPath: RSOCK, pollMs: POLL, log: quiet() });
+        const before = render.connections;
+        render.received.length = 0;
+        linked._toRender(Object.assign(settings(0, 1, 60, 0, 0, 0), { hud_card: 0, hud_card_pct: 100, hud_card_x: 0, hud_card_y: 0 }), true, 0);
+        await until('render moved', () => render.received.length === 3);
+        assert.deepStrictEqual(render.received.map((m) => m.cmd), ['hud', 'cluster', 'hud']);
+        assert.strictEqual(render.connections, before);
+        link.close();
     });
     sync2.stop();
     c.close();

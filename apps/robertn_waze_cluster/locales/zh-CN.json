@@ -166,6 +166,15 @@
     "These settings need a compatible Android Auto patch. Check the status above.": "这些设置需要兼容的 Android Auto 补丁。请查看上方的状态。",
     "Shown by the cluster": "由仪表盘显示",
     "Hide HUD map in Sport mode": "运动模式下隐藏 HUD 地图",
-    "Hidden in Sport mode": "运动模式下已隐藏"
+    "Hidden in Sport mode": "运动模式下已隐藏",
+    "Turn card on HUD": "HUD 转向卡片",
+    "Turn card size: {0}": "转向卡片大小：{0}",
+    "Map height with turn card: {0}": "显示转向卡片时的地图高度：{0}",
+    "Turn card position: {0}": "转向卡片位置：{0}",
+    "Move turn card left": "转向卡片左移",
+    "Move turn card right": "转向卡片右移",
+    "Move turn card up": "转向卡片上移",
+    "Move turn card down": "转向卡片下移",
+    "Reset turn card position": "重置转向卡片位置"
   }
 }

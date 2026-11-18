@@ -287,6 +287,7 @@ class ProfileSync extends EventEmitter {
         super();
         const o = options || {};
         this._control = o.control || null;
+        this._link = o.link || null;   /* the app's RenderLink, if any */
         this._log = o.log || { info() {}, warn() {} };
         this._read = o.readProfile;
         this._patchPath = o.patchPath || PATCH_PATH;
@@ -638,7 +639,8 @@ class ProfileSync extends EventEmitter {
     /* The render to the settings stored for the profile in effect: through
      * the page's render connection while the page is open, where it shows
      * others (unless the page wrote one after asking), once it is up;
-     * else, when they changed, through a short connection. Resolves once
+     * else, when they changed, through the app's background connection
+     * while it is up, else a short one of its own. Resolves once
      * the page's render shows them. */
     _toRender(s, changed, writes) {
         const c = this._control;
@@ -649,6 +651,10 @@ class ProfileSync extends EventEmitter {
             return undefined;
         }
         const cmds = renderCommands(s);
+        if (this._link && this._link.connected()) {
+            cmds.forEach((m) => this._link.send(m));
+            return undefined;
+        }
         /* the render down or owned by another: its next start reads the saved settings */
         const sock = net.connect(this._renderPath);
         const end = setTimeout(() => sock.destroy(), RENDER_HOLD_MS * 3);
