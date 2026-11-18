@@ -752,9 +752,203 @@ static void hud_turn_card()
     ok("the card leaves the cluster's map alone", cluster && cluster->params.rect.w == 1088 && feeds.status("decode").state == "showing");
 }
 
-/* The HUD hosted by another app's scene while the turn card is on: the
- * card's coordinates are the HUD's, so no card there and the map not cut
- * for it; the host gone, both back on the HUD. */
+/* The HUD's arrival (hud_card.h): its own layer in the map's lower right
+ * corner, on by itself or beside the turn card, drawn from the trip the app
+ * tells and drawn again as it changes, clear once a trip is not told again
+ * for the hold; the map cut only for the turn card. The map is 480x212 at
+ * 160,134 of the 800x480 HUD. */
+static void hud_arrival()
+{
+    const std::vector<uint8_t> f1 = atlas(33), f2 = atlas(34);
+    Rig b(false, 6000, false, true, true);
+    b.feed.reset();
+    b.start();
+    FeedConfig fc;
+    fc.socket = b.path;
+    fc.video.level_bits = 0;
+    fc.hud_width_pct = 60;
+    MapFeeds feeds(fc, true, true, 10);
+    feeds.set_stream(true, false, Picture::Shown);
+    std::vector<uint8_t> spare;
+    const auto pump = [&](int64_t ms, const std::vector<uint8_t> *frame) {
+        for (int64_t t = 0; t < ms; t += 5) {
+            b.now += 5;
+            if (frame && t % 65 == 0 && feeds.wants_frames()) {
+                spare.assign(frame->begin(), frame->end());
+                spare[(size_t)(t / 65) % 1088] ^= 0x80;
+                feeds.offer(&spare, (uint64_t)b.now, b.now);
+            }
+            for (int round = 0; round < 400; round++) {
+                std::vector<pollfd> fds;
+                const size_t first = b.svc->poll_fds(&fds);
+                const int n = ::poll(fds.data(), fds.size(), 0);
+                b.port.tick(b.now);
+                b.svc->after_poll(fds, first, b.now);
+                const bool pending = (feeds.cluster() && feeds.cluster()->wants_write()) || (feeds.hud_feed() && feeds.hud_feed()->wants_write());
+                const bool scaling = feeds.scaling_busy();
+                if (scaling)
+                    usleep(1000);
+                feeds.poll(b.now);
+                if (round > 0 && n <= 0 && !pending && !scaling)
+                    break;
+            }
+        }
+    };
+    /* the HUD's image layers, the upper one first */
+    const auto cards = [&]() {
+        std::vector<const crs::Layer *> v;
+        for (const crs::Layer *x : b.svc->compositor().layers())
+            if (x->target() == 2 && std::string(x->kind()) == "image")
+                v.push_back(x);
+        std::sort(v.begin(), v.end(), [](const crs::Layer *l, const crs::Layer *r) { return l->params.rect.y < r->params.rect.y; });
+        return v;
+    };
+    const auto hud_map = [&]() {
+        const crs::Layer *m = nullptr;
+        for (const crs::Layer *x : b.svc->compositor().layers())
+            if (x->target() == 2 && std::string(x->kind()) != "image")
+                m = x;
+        return m;
+    };
+    const auto at = [](const crs::Layer *l, int x, int y, unsigned w, unsigned h) {
+        return l && l->params.rect.x == x && l->params.rect.y == y && l->params.rect.w == w && l->params.rect.h == h;
+    };
+    const auto drawn = [&](const CardImage &m) {
+        crs::FakeGraph *g = b.gpu.graph("hud");
+        bool on = false;
+        if (g)
+            for (const auto &kv : g->shown.buffers)
+                on = on || (kv.second.f == crs::TexFormat::RGBA8 && kv.second.w == m.w && kv.second.h == m.h && kv.second.px == m.rgba);
+        return on;
+    };
+    const auto eta = [](const Eta &e, float scale = 1.0f, unsigned w = 285, unsigned h = 52) {
+        CardImage m;
+        draw_card_eta(e, scale, w, h, &m);
+        return m;
+    };
+    Eta trip;
+    trip.arrival = "17:42";
+    trip.left = "23";
+    trip.left_unit = "min";
+    trip.dist = "8.8";
+    trip.dist_unit = "km";
+    trip.traffic = "green";
+
+    pump(2000, &f1);
+    ok("arrival: the HUD's map first, 480x212 at 160,134", at(hud_map(), 160, 134, 480, 212) && feeds.status("decode").hud_state == "showing");
+    feeds.set_eta(trip, b.now);
+    pump(500, &f1);
+    FeedStatus st = feeds.status("decode");
+    ok("arrival off (the default): a trip told draws nothing", cards().empty() && !st.hud_eta && !st.hud_miles);
+
+    CardConfig c;
+    c.eta = true;
+    c.crop = 20;
+    feeds.set_hud_card(c);
+    pump(1500, &f1);
+    std::vector<const crs::Layer *> v = cards();
+    st = feeds.status("decode");
+    ok("arrival on by itself: one layer, in the map's lower right corner", v.size() == 1 && at(v[0], 345, 286, 285, 52));
+    ok("arrival on: drawn over the map, as it is, and the status says so",
+       v.size() == 1 && v[0]->params.visible && v[0]->params.z > 0 && v[0]->params.contend && v[0]->params.yield && st.hud_eta &&
+           !st.hud_card && !st.hud_miles);
+    ok("arrival on: the trip is on the HUD", drawn(eta(trip)));
+    ok("the arrival alone leaves the map its full height", at(hud_map(), 160, 134, 480, 212) && st.hud_state == "showing");
+
+    Eta later = trip;
+    later.arrival = "17:43";
+    later.left = "24";
+    later.traffic = "yellow";
+    feeds.set_eta(later, b.now);
+    pump(500, &f1);
+    ok("the trip changing: drawn again, the layer kept", drawn(eta(later)) && !drawn(eta(trip)) && cards() == v);
+
+    /* a trip is told again while it lasts; one not told again goes */
+    pump(MapFeeds::kTurnHoldMs - 1000, &f1);
+    ok("a trip told once stays until just before its hold ends", drawn(eta(later)));
+    feeds.set_eta(later, b.now);
+    pump(MapFeeds::kTurnHoldMs - 1000, &f1);
+    ok("told again within the hold: still drawn", drawn(eta(later)));
+    pump(2000, &f1);
+    ok("not told again for the hold: the arrival clear, the map still showing",
+       drawn(eta(Eta())) && !drawn(eta(later)) && cards().size() == 1 && feeds.status("decode").hud_state == "showing");
+    feeds.set_eta(trip, b.now);
+    pump(500, &f1);
+    feeds.set_eta(Eta(), b.now);
+    pump(500, &f1);
+    ok("no trip told: clear at once", drawn(eta(Eta())) && !drawn(eta(trip)));
+
+    /* ---- beside the turn card ---- */
+    feeds.set_eta(trip, b.now);
+    c.on = true;
+    feeds.set_hud_card(c);
+    pump(1500, &f1);
+    v = cards();
+    ok("with the turn card: the row, the arrival and the lanes, the map cut for the card (480x168 at 160,156)",
+       v.size() == 3 && at(v[0], 160, 100, 480, 44) && at(v[1], 345, 264, 285, 52) && at(v[2], 422, 338, 218, 36) &&
+           at(hud_map(), 160, 156, 480, 168) && drawn(eta(trip)));
+    c.dx = 50;
+    c.dy = -10;
+    feeds.set_hud_card(c);
+    pump(500, &f1);
+    v = cards();
+    ok("the turn card moved: the arrival stays with the map", v.size() == 3 && at(v[0], 210, 90, 480, 44) && at(v[1], 345, 264, 285, 52));
+    c.dx = c.dy = 0;
+    c.pct = 150;
+    feeds.set_hud_card(c);
+    pump(500, &f1);
+    v = cards();
+    ok("150 %: the arrival larger, 21 in and 18 up", v.size() == 3 && at(v[1], 197, 234, 428, 78) && drawn(eta(trip, 1.5f, 428, 78)));
+    c.pct = 100;
+    c.on = false;
+    feeds.set_hud_card(c);
+    pump(1500, &f1);
+    v = cards();
+    ok("the turn card off: the arrival alone, the map its full height again",
+       v.size() == 1 && at(v[0], 345, 286, 285, 52) && at(hud_map(), 160, 134, 480, 212));
+
+    /* ---- it shows with the map ---- */
+    feeds.set_hud_keep_shown(true);
+    pump(300, &f1);
+    v = cards();
+    ok("the map kept shown over BMW's pop-ups: the arrival too", v.size() == 1 && !v[0]->params.yield);
+    feeds.set_hud_keep_shown(false);
+    feeds.set_stream(false, false, Picture::Shown);
+    pump(300, nullptr);
+    v = cards();
+    ok("the stream not live: the arrival hidden with the map", v.size() == 1 && !v[0]->params.visible);
+    feeds.set_stream(true, false, Picture::Shown);
+    feeds.set_eta(later, b.now);
+    pump(1500, &f2);
+    v = cards();
+    ok("live again: shown again, with the trip told meanwhile", v.size() == 1 && v[0]->params.visible && drawn(eta(later)));
+
+    /* ---- miles: kept and told back only ---- */
+    c.miles = true;
+    feeds.set_hud_card(c);
+    pump(500, &f1);
+    st = feeds.status("decode");
+    ok("miles: the status says so, the arrival drawn as told", st.hud_miles && st.hud_eta && cards().size() == 1 && drawn(eta(later)));
+    c.eta = false;
+    feeds.set_hud_card(c);
+    pump(500, &f1);
+    st = feeds.status("decode");
+    ok("the arrival off: its layer gone, the map still showing", cards().empty() && !st.hud_eta && st.hud_miles && st.hud_state == "showing");
+    c.eta = true;
+    feeds.set_hud_card(c);
+    feeds.set_hud(false);
+    pump(2500, &f1);
+    ok("the HUD off: no arrival", cards().empty() && !feeds.hud_feed() && feeds.status("decode").hud_eta);
+    feeds.set_eta(trip, b.now);
+    feeds.set_hud(true);
+    pump(2500, &f1);
+    v = cards();
+    ok("the HUD on again: its feed takes the arrival's setting and the trip", v.size() == 1 && at(v[0], 345, 286, 285, 52) && drawn(eta(trip)));
+}
+
+/* The HUD hosted by another app's scene while the turn card and the
+ * arrival are on: their coordinates are the HUD's, so neither there and the
+ * map not cut for the card; the host gone, all back on the HUD. */
 static void hud_card_hosted()
 {
     char tmpl[] = "/tmp/woc-card-host-XXXXXX";
@@ -824,6 +1018,7 @@ static void hud_card_hosted()
     c.on = true;
     c.pct = 100;
     c.crop = 20;
+    c.eta = true;
     Turn right;
     right.arrow = "right";
     right.dist = "450 m";
@@ -831,8 +1026,8 @@ static void hud_card_hosted()
     feeds.set_hud_card(c);
     feeds.set_turn(right, b.now);
     pump(2500, &f1);
-    ok("hosted card: on its own HUD first, the map cut to 480x168 and the card beside it",
-       at(map_on(2), 160, 156, 480, 168) && count_on(2, true) == 2);
+    ok("hosted card: on its own HUD first, the map cut to 480x168 and the card and the arrival beside it",
+       at(map_on(2), 160, 156, 480, 168) && count_on(2, true) == 3);
 
     cr::SceneOptions so;
     so.target = "panel";
@@ -854,8 +1049,8 @@ static void hud_card_hosted()
     design.drop(sc);
     feeds.set_turn(right, b.now);
     pump(2500, &f1);
-    ok("hosted card: the host gone, the map cut on the HUD again and the card back",
-       at(map_on(2), 160, 156, 480, 168) && count_on(2, true) == 2);
+    ok("hosted card: the host gone, the map cut on the HUD again and the card and the arrival back",
+       at(map_on(2), 160, 156, 480, 168) && count_on(2, true) == 3);
     const int removed = std::system(("rm -rf " + root).c_str());
     (void)removed;
 }
@@ -2958,6 +3153,7 @@ int main()
     show_off();
     hud_hidden_in_sport();
     hud_turn_card();
+    hud_arrival();
     hud_card_hosted();
     only_what_is_needed();
     hud_and_cluster_share();

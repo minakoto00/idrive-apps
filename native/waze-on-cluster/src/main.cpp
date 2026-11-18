@@ -106,6 +106,7 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            ",\"hud_card\":" + (s.hud_card ? "1" : "0") + ",\"hud_card_pct\":" + std::to_string(s.hud_card_pct) +
            ",\"hud_card_x\":" + std::to_string(s.hud_card_x) + ",\"hud_card_y\":" + std::to_string(s.hud_card_y) +
            ",\"hud_card_crop\":" + std::to_string(s.hud_card_crop) +
+           ",\"hud_eta\":" + (s.hud_eta ? "1" : "0") + ",\"hud_miles\":" + (s.hud_miles ? "1" : "0") +
            (s.state == "native" ? std::string() : ",\"turn_card\":" + json_escape(card.name()) +
             ",\"turn_card_size_pct\":" + std::to_string(card.size_pct())) +
            (card.offers_phone() ? (card.phone() ? ",\"carplay_card\":1" : ",\"carplay_card\":0") : "") +
@@ -130,7 +131,8 @@ public:
      * drive is the car's driving mode as the app reads it: the HUD's map is
      * hidden in a Sport mode while hud_hide_sport is on (map_feeds.h).
      * turn is the next turn as the app reads it, for the HUD's turn card,
-     * which hud turns on, sizes and places (hud_card.h). */
+     * which hud turns on, sizes and places (hud_card.h);
+     * eta the trip, for the HUD's arrival, which hud turns on. */
     void on_command(const std::map<std::string, std::string> &msg) override
     {
         const std::string &cmd = msg.at("cmd");
@@ -139,8 +141,10 @@ public:
         auto hx = msg.find("hud_x"), hy = msg.find("hud_y"), on = msg.find("on");
         auto keep = msg.find("hud_keep_shown");
         auto hide_sport = msg.find("hud_hide_sport"), sport = msg.find("sport");
-        const bool card = !id8_ && (msg.count("hud_card") || msg.count("hud_card_pct") || msg.count("hud_card_x") || msg.count("hud_card_y") ||
-                          msg.count("hud_card_crop"));
+        /* iDrive 8's HUD has no turn card and no arrival */
+        CardConfig hud_card = feeds_->hud_card();
+        std::string card_why;
+        const CardSet card_set = id8_ ? CardSet::Same : read_card_settings(msg, &hud_card, &card_why);
         if (id8_ && cmd != "hud" && cmd != "cluster") return;
         if (cmd == "guide" && hide != msg.end() && guide_->set(hide->second)) {
             log_info("guide: BMW's turn box %s while the map shows", guide_->hide() ? "hidden" : "shown");
@@ -186,10 +190,12 @@ public:
             feeds_->set_sport(is_sport, now_ms());
         } else if (cmd == "turn" && msg.count("arrow")) {
             on_turn(msg);
+        } else if (cmd == "eta") {
+            on_eta(msg);
         } else if (cmd == "note" && msg.count("text")) {
             on_note(msg.at("text"));
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
-                                    keep != msg.end() || hide_sport != msg.end() || card)) {
+                                    keep != msg.end() || hide_sport != msg.end() || card_set != CardSet::Same)) {
             if (on != msg.end()) {
                 if (on->second == "0" || on->second == "1")
                     feeds_->set_hud(on->second == "1");
@@ -233,8 +239,14 @@ public:
                     log_warn("hud: hud_hide_sport must be 0 or 1, not %s", hide_sport->second.c_str());
                 }
             }
-            if (card)
-                on_card(msg);
+            if (card_set == CardSet::Refused) {
+                log_warn("hud: %s", card_why.c_str());
+            } else if (card_set == CardSet::Set) {
+                log_info("hud: turn card %s, %u%%, moved %+d,%+d, the map %u%% shorter while it is on; arrival %s; %s",
+                         hud_card.on ? "on" : "off", hud_card.pct, hud_card.dx, hud_card.dy, hud_card.crop, hud_card.eta ? "on" : "off",
+                         hud_card.miles ? "miles" : "kilometres");
+                feeds_->set_hud_card(hud_card);
+            }
         } else {
             log_warn("control: unknown or malformed command %s", cmd.c_str());
         }
@@ -293,29 +305,50 @@ private:
      * manoeuvre otherwise (card_choice.h). */
     void show_maneuver() { feeds_->set_maneuver(choice_.shown()); }
 
+    /* A control's value, cut to max bytes; none: empty. */
+    static std::string field(const std::map<std::string, std::string> &msg, const char *key, size_t max)
+    {
+        auto f = msg.find(key);
+        return f == msg.end() ? std::string() : f->second.substr(0, max);
+    }
     /* The next turn for the HUD's card; an empty arrow: none. Its fields are
      * cut to what the card can show. The street's name never goes to the
      * log, which the app can save and share. */
     void on_turn(const std::map<std::string, std::string> &msg)
     {
-        const auto field = [&](const char *key, size_t max) {
-            auto f = msg.find(key);
-            return f == msg.end() ? std::string() : f->second.substr(0, max);
-        };
         Turn t;
-        t.arrow = field("arrow", 24);
+        t.arrow = field(msg, "arrow", 24);
         if (!t.empty()) {
-            t.exit = field("exit", 2);
-            t.angle = field("angle", 3);
-            t.side = field("side", 5);
-            t.dist = field("dist", 16);
-            t.road = field("road", 320);
-            t.lanes = field("lanes", 160);
+            t.exit = field(msg, "exit", 2);
+            t.angle = field(msg, "angle", 3);
+            t.side = field(msg, "side", 5);
+            t.dist = field(msg, "dist", 16);
+            t.road = field(msg, "road", 320);
+            t.lanes = field(msg, "lanes", 160);
         }
         if (t.arrow != turn_)
             log_info("turn: %s", t.empty() ? "none" : t.arrow.c_str());
         turn_ = t.arrow;
         feeds_->set_turn(t, now_ms());
+    }
+    /* The trip for the HUD's arrival; no arrival, time left nor distance:
+     * none. Its fields are cut to what the arrival can show; only whether
+     * there is one goes to the log. */
+    void on_eta(const std::map<std::string, std::string> &msg)
+    {
+        Eta e;
+        e.arrival = field(msg, "arrival", 8);
+        e.left = field(msg, "left", 8);
+        e.dist = field(msg, "dist", 8);
+        if (!e.empty()) {
+            e.left_unit = field(msg, "left_unit", 8);
+            e.dist_unit = field(msg, "dist_unit", 8);
+            e.traffic = field(msg, "traffic", 8);
+        }
+        if (e.empty() != !trip_)
+            log_info("eta: %s", e.empty() ? "none" : "a trip");
+        trip_ = !e.empty();
+        feeds_->set_eta(e, now_ms());
     }
     /* A line the app wants in this log (app_note.h): one line, cut, at most
      * kNotesPerMinute a minute. */
@@ -328,43 +361,10 @@ private:
         if (take)
             log_info("app: %s", note_text(text).c_str());
     }
-    /* The turn card's settings: on or off, its size (50-150 %), where it is
-     * moved to from its place by the map (-800..800 each; held inside the
-     * HUD). One out of range changes nothing. */
-    void on_card(const std::map<std::string, std::string> &msg)
-    {
-        CardConfig c = feeds_->hud_card();
-        const auto number = [&](const char *key, long lo, long hi, long *out) {
-            auto f = msg.find(key);
-            if (f == msg.end())
-                return true;
-            char *end = nullptr;
-            const long v = std::strtol(f->second.c_str(), &end, 10);
-            if (f->second.empty() || *end || v < lo || v > hi) {
-                log_warn("hud: %s %s out of range (%ld..%ld)", key, f->second.c_str(), lo, hi);
-                return false;
-            }
-            *out = v;
-            return true;
-        };
-        long on = c.on, pct = c.pct, x = c.dx, y = c.dy, crop = c.crop;
-        if (!number("hud_card", 0, 1, &on) || !number("hud_card_pct", kCardMinPct, kCardMaxPct, &pct) ||
-            !number("hud_card_x", -kCardMoveMax, kCardMoveMax, &x) || !number("hud_card_y", -kCardMoveMax, kCardMoveMax, &y) ||
-            !number("hud_card_crop", 0, kCardCropMax, &crop))
-            return;
-        c.on = on == 1;
-        c.pct = (unsigned)pct;
-        c.dx = (int)x;
-        c.dy = (int)y;
-        c.crop = (unsigned)crop;
-        log_info("hud: turn card %s, %u%%, moved %+d,%+d, the map %u%% shorter while it is on", c.on ? "on" : "off", c.pct,
-                 c.dx, c.dy, c.crop);
-        feeds_->set_hud_card(c);
-    }
-
     MapFeeds *feeds_;
     bool sport_ = false;   /* the driving mode as last told, for the log */
     std::string turn_;     /* the turn's arrow as last told, for the log */
+    bool trip_ = false;    /* a trip as last told, for the log */
     NoteLimit notes_;      /* the app's notes, at most so many a minute */
     GuideSetting *guide_;
     bool id8_;
@@ -607,6 +607,7 @@ int serve(Config cfg)
         {"hud_keep_shown", 0, 1},   {"hud_hide_sport", 0, 1},
         {"hud_card", 0, 1},         {"hud_card_pct", 50, 150},
         {"hud_card_x", -800, 800},  {"hud_card_y", -800, 800},  {"hud_card_crop", 0, 40},
+        {"hud_eta", 0, 1},          {"hud_miles", 0, 1},
         {"freeze_ms", 0, 600000},   {"freeze_min_fps", 1, 60},       {"alt_screen_port", 0, 65535},
         {"idle_ms", 1000, 600000},  {"blank_ms", 1000, 600000},
         {"alt_screen_uid", 0, 4294967294L}, {"gpu_copy", 0, 1},   {"hosted_vpp_scale", 0, 1},
@@ -662,6 +663,8 @@ int serve(Config cfg)
     fc.hud_card.dx = (int)cfg.num("hud_card_x");
     fc.hud_card.dy = (int)cfg.num("hud_card_y");
     fc.hud_card.crop = (unsigned)cfg.num("hud_card_crop");
+    fc.hud_card.eta = !id8 && cfg.num("hud_eta") == 1;
+    fc.hud_card.miles = cfg.num("hud_miles") == 1;
     fc.scale_down = cfg.num("hud_scale_down") != 0;
     fc.hud_round_corners = cfg.num("hud_round_corners") != 0;
     fc.hud_black_background = cfg.num("hud_black_background") != 0;

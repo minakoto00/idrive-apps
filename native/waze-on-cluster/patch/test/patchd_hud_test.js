@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /* patchd's map settings ({"cmd":"cluster"}, "hud", "hud-size", "hud-pos",
  * "hud-keep-shown", "hud-hide-sport", "hud-card", "hud-card-size", "hud-card-pos",
- * "hud-card-crop"):
+ * "hud-card-crop", "hud-eta", "hud-miles"):
  * each saved in map.state.conf for the render's next start, replacing an
  * earlier value and keeping the other lines, waze-on-cluster.local.conf
  * untouched; a bad value is refused and nothing written. A burst of changes
@@ -51,7 +51,7 @@ var p = start();
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 async function ask(obj) {
-    var replies = await request(SOCK, [obj], m => /^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-hide-sport|hud-card|hud-card-size|hud-card-pos|hud-card-crop)-reply$/.test(m.ev));
+    var replies = await request(SOCK, [obj], m => /^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-hide-sport|hud-card|hud-card-size|hud-card-pos|hud-card-crop|hud-eta|hud-miles)-reply$/.test(m.ev));
     return replies[0];
 }
 
@@ -148,6 +148,27 @@ function ok(name, cond) {
         refused = refused && !r.ok && typeof r.reason === 'string' && fs.readFileSync(STATE, 'utf8') === state;
     }
     ok('a card setting that is not a whole number in its range is refused, nothing written', refused);
+    /* The HUD's arrival, on or off, and the distances' unit. */
+    r = await ask({ cmd: 'hud-eta', on: 1 });
+    ok('the arrival on is saved next to them', r.ok && r.hud_eta === 1 &&
+        /hud_card = 0\nhud_eta = 1\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    r = await ask({ cmd: 'hud-miles', on: 1 });
+    ok('miles are saved', r.ok && r.hud_miles === 1 && /hud_eta = 1\nhud_miles = 1\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    r = await ask({ cmd: 'hud-eta', on: 0 });
+    ok('the arrival off replaces it, miles kept', r.ok && r.hud_eta === 0 && /hud_miles = 1\nhud_eta = 0\n$/.test(fs.readFileSync(STATE, 'utf8')) &&
+        fs.readFileSync(STATE, 'utf8').split('hud_eta = ').length === 2);
+    r = await ask({ cmd: 'hud-miles', on: 0 });
+    ok('kilometres replace miles', r.ok && r.hud_miles === 0 && /hud_eta = 0\nhud_miles = 0\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    state = fs.readFileSync(STATE, 'utf8');
+    refused = true;
+    bad = [{ cmd: 'hud-eta', on: '1' }, { cmd: 'hud-eta', on: 2 }, { cmd: 'hud-eta' }, { cmd: 'hud-miles', on: '1' },
+        { cmd: 'hud-miles', on: -1 }, { cmd: 'hud-miles', on: 0.5 }, { cmd: 'hud-miles' }];
+    for (bi = 0; bi < bad.length; bi++) {
+        r = await ask(bad[bi]);
+        refused = refused && !r.ok && r.ev === bad[bi].cmd + '-reply' && typeof r.reason === 'string' &&
+            fs.readFileSync(STATE, 'utf8') === state;
+    }
+    ok('an arrival or unit setting that is not 0 or 1 is refused, nothing written', refused);
     ok('the local conf untouched by every setting', fs.readFileSync(CONF, 'utf8') === conf);
     /* A burst: one write SAVE_MS after the last change, every reply after it. */
     var saves = function () { return out.split('(saved for the next start)').length - 1; };

@@ -20,6 +20,15 @@
  *                   "road":"Example Street","lanes":"s*,s+r*,r"}  the next turn for the card
  *                                   (hud_card.h); an empty arrow: none; a turn counts for
  *                                   5 s (MapFeeds::kTurnHoldMs) unless told again
+ *                  {"cmd":"hud","hud_eta":"0"|"1"}  the HUD's arrival on or off (hud_card.h)
+ *                  {"cmd":"hud","hud_miles":"0"|"1"}  the app's distances in miles or not: kept
+ *                                   and told back only, the app converts them
+ *                  {"cmd":"eta","arrival":"17:42","left":"23","left_unit":"min"|"hr",
+ *                   "dist":"8.8","dist_unit":"km"|"mi"|"m"|"ft","traffic":"green"|"yellow"|"red"|""}
+ *                                   the trip for the arrival, as drawn ("1:05" "hr" from an
+ *                                   hour; an empty traffic is green); no arrival, left nor
+ *                                   dist: none; a trip counts for 5 s (MapFeeds::kTurnHoldMs)
+ *                                   unless told again
  *                  {"cmd":"guide","hide":0|1}  BMW's turn box hidden or not (guide_setting.h)
  *                  {"cmd":"turn_card_size","pct":75..150}  steps of 5; status turn_card_size_pct
  *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}  the turn card (turn_card_setting.h)
@@ -31,7 +40,7 @@
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"sport"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_max_pct":...,"hud_x":...,"hud_y":...,"hud_room_x":...,"hud_room_y":...,"hud_keep_shown":0|1,"hud_hide_sport":0|1,
- *                   "hud_card":0|1,"hud_card_pct":...,"hud_card_x":...,"hud_card_y":...,"hud_card_crop":...,
+ *                   "hud_card":0|1,"hud_card_pct":...,"hud_card_x":...,"hud_card_y":...,"hud_card_crop":...,"hud_eta":0|1,"hud_miles":0|1,
  *                   "turn_card":"off"|"bottom"|"top","carplay_card":0|1}
  *                  carplay_card only when the phone's full layout is available; 1 turns the overlay off;
  *                  hud_max_pct, the widest HUD map size, once the cluster renderer has said which HUD it is;

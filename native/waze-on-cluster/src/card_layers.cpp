@@ -65,6 +65,14 @@ void CardLayers::set_turn(const Turn &t)
     update();
 }
 
+void CardLayers::set_eta(const Eta &e)
+{
+    if (e == eta_)
+        return;
+    eta_ = e;
+    update();
+}
+
 void CardLayers::follow(unsigned tw, unsigned th, const CardRect &map, bool visible, bool yield)
 {
     if (!tw)
@@ -79,33 +87,45 @@ void CardLayers::follow(unsigned tw, unsigned th, const CardRect &map, bool visi
 
 void CardLayers::refused(const std::string &reason)
 {
-    log_warn("render: no turn card on the HUD: %s", reason.c_str());
+    log_warn("render: no turn card nor arrival on the HUD: %s", reason.c_str());
     refused_ = true;
     update();
 }
 
 void CardLayers::update()
 {
-    placed_ = cfg_.on && tw_ && !refused_;
-    if (!placed_) {
+    placed_ = (cfg_.on || cfg_.eta) && tw_ && !refused_;
+    if (placed_)
+        layout_ = card_layout(tw_, th_, map_, cfg_);
+    const float scale = layout_.scale;
+    if (!placed_ || !cfg_.on) {
         drop(&row_);
         drop(&lanes_);
-        return;
+    } else {
+        place(&row_, layout_.top);
+        place(&lanes_, layout_.lanes);
+        if (stale(&row_, picture_key(layout_.top, scale, {turn_.arrow, turn_.angle, turn_.side, turn_.dist, turn_.road}))) {
+            CardImage m;
+            draw_card_row(turn_, scale, layout_.top.w, layout_.top.h, &m);
+            show(&row_, std::move(m));
+        }
+        const std::string lanes = turn_.empty() ? std::string() : turn_.lanes;
+        if (stale(&lanes_, picture_key(layout_.lanes, scale, {lanes}))) {
+            CardImage m;
+            draw_card_lanes(lanes, scale, layout_.lanes.w, layout_.lanes.h, &m);
+            show(&lanes_, std::move(m));
+        }
     }
-    layout_ = card_layout(tw_, th_, map_, cfg_);
-    place(&row_, layout_.top);
-    place(&lanes_, layout_.lanes);
-    const float scale = layout_.scale;
-    if (stale(&row_, picture_key(layout_.top, scale, {turn_.arrow, turn_.angle, turn_.side, turn_.dist, turn_.road}))) {
-        CardImage m;
-        draw_card_row(turn_, scale, layout_.top.w, layout_.top.h, &m);
-        show(&row_, std::move(m));
-    }
-    const std::string lanes = turn_.empty() ? std::string() : turn_.lanes;
-    if (stale(&lanes_, picture_key(layout_.lanes, scale, {lanes}))) {
-        CardImage m;
-        draw_card_lanes(lanes, scale, layout_.lanes.w, layout_.lanes.h, &m);
-        show(&lanes_, std::move(m));
+    if (!placed_ || !cfg_.eta) {
+        drop(&arrival_);
+    } else {
+        place(&arrival_, layout_.eta);
+        const Eta &e = eta_;
+        if (stale(&arrival_, picture_key(layout_.eta, scale, {e.arrival, e.left, e.left_unit, e.dist, e.dist_unit, e.traffic}))) {
+            CardImage m;
+            draw_card_eta(eta_, scale, layout_.eta.w, layout_.eta.h, &m);
+            show(&arrival_, std::move(m));
+        }
     }
 }
 
@@ -142,7 +162,7 @@ void CardLayers::place(Part *p, const CardRect &r)
         p->lo = lo;
         p->ref = client_->image(lo, io);
         p->shown = CardImage();
-        log_info("render: turn card %s on the HUD, %ux%u at %d,%d", p->name, r.w, r.h, r.x, r.y);
+        log_info("render: %s on the HUD, %ux%u at %d,%d", p->name, r.w, r.h, r.x, r.y);
     } else if (lo.x != p->lo.x || lo.y != p->lo.y || lo.visible != p->lo.visible || lo.yield != p->lo.yield) {
         p->lo = lo;
         client_->set(p->ref, lo);

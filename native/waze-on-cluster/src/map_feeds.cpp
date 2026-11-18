@@ -41,6 +41,7 @@ void MapFeeds::follow()
         hud_->set_stream(live_, frozen_, picture_);
         hud_->changed(id_);
         hud_->set_turn(turn_);
+        hud_->set_eta(eta_);
         log_info("hud: on, at most %u frames a second", hud_fps_);
     }
     if (cluster_on != !!cluster_) {
@@ -204,6 +205,14 @@ void MapFeeds::set_turn(const Turn &t, int64_t now_ms)
         hud_->set_turn(t);
 }
 
+void MapFeeds::set_eta(const Eta &e, int64_t now_ms)
+{
+    eta_ = e;
+    eta_at_ms_ = now_ms;
+    if (hud_)
+        hud_->set_eta(e);
+}
+
 void MapFeeds::set_guide_hold(bool hold)
 {
     base_.guide_hold = hold;
@@ -243,6 +252,10 @@ void MapFeeds::poll(int64_t now_ms)
     if (!turn_.empty() && now_ms - turn_at_ms_ >= kTurnHoldMs) {
         log_info("hud: the turn was not told again for %lld s; the card is clear", (long long)(kTurnHoldMs / 1000));
         set_turn(Turn(), now_ms);
+    }
+    if (!eta_.empty() && now_ms - eta_at_ms_ >= kTurnHoldMs) {
+        log_info("hud: the trip was not told again for %lld s; the arrival is clear", (long long)(kTurnHoldMs / 1000));
+        set_eta(Eta(), now_ms);
     }
     if (cluster_)
         cluster_->poll(now_ms);
@@ -405,6 +418,8 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
     s.hud_card_crop = base_.hud_card.crop;
     s.hud_card_x = hud_ ? hud_->card_offset_x() : base_.hud_card.dx;
     s.hud_card_y = hud_ ? hud_->card_offset_y() : base_.hud_card.dy;
+    s.hud_eta = base_.hud_card.eta;
+    s.hud_miles = base_.hud_card.miles;
     return s;
 }
 

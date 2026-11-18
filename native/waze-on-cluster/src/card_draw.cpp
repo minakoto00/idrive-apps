@@ -19,15 +19,21 @@ using card::Pt;
 struct Colour {
     uint8_t r, g, b;
 };
-const Colour kWhite{255, 255, 255};
+const Colour kWhite{255, 255, 255}, kBlack{0, 0, 0};
 const Colour kRoadGrey{141, 147, 153};   /* a road not taken, a roundabout's ring */
 const Colour kLaneGrey{107, 112, 117};   /* an arrow not to take in a lane, the lines between lanes */
+const Colour kLabelGrey{152, 152, 159};  /* the arrival's labels */
+/* the time left by the traffic: Apple's system green, orange and red */
+const Colour kGreen{48, 209, 88}, kYellow{255, 159, 10}, kRed{255, 69, 58};
 
 /* The design's measures at 100 %, in pixels. */
 const float kTextPx = 26, kDigitPx = 28, kArrowPx = 36, kArrowGap = 10, kUnitGap = 8, kNameGap = 16;
 /* Noto Sans's capital height, of its size: lettering is centred by it. */
 const float kCapHeight = 0.714f;
 const float kLaneLine = 2, kLaneLineTop = 2, kLaneLineBottom = 34, kDash = 8, kDashGap = 6;
+/* The arrival's labels' size, and the baselines of its values and labels
+ * below its block's top. */
+const float kLabelPx = 16, kEtaValueBase = 22, kEtaLabelBase = 42;
 
 float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -262,6 +268,50 @@ std::vector<uint32_t> fitted_name(const std::string &road, float px, float room)
     return {};
 }
 
+/* Black under the lettering (`letters`, drawn alone on a picture the size
+ * of c's) and as far as r pixels around it: each pixel as covered as the
+ * most covered lettering within r of it. */
+void paint_edge(Canvas *c, const CardImage &letters, float r)
+{
+    struct Near {
+        int dx, dy;
+        float reach;   /* how much of a pixel this far off the edge covers */
+    };
+    std::vector<Near> disc;
+    const int span = (int)std::ceil(r + 0.5f);
+    for (int dy = -span; dy <= span; dy++)
+        for (int dx = -span; dx <= span; dx++) {
+            const float reach = clamp01(r + 0.5f - std::hypot((float)dx, (float)dy));
+            if (reach > 0)
+                disc.push_back(Near{dx, dy, reach});
+        }
+    std::sort(disc.begin(), disc.end(), [](const Near &a, const Near &b) { return a.reach > b.reach; });
+    const auto cover_at = [&](int x, int y) { return letters.rgba[((size_t)y * letters.w + x) * 4 + 3] / 255.0f; };
+    int x0 = c->w(), y0 = c->h(), x1 = -1, y1 = -1;
+    for (int y = 0; y < c->h(); y++)
+        for (int x = 0; x < c->w(); x++)
+            if (cover_at(x, y) > 0) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = y;
+            }
+    for (int y = std::max(0, y0 - span); y <= std::min(c->h() - 1, y1 + span); y++)
+        for (int x = std::max(0, x0 - span); x <= std::min(c->w() - 1, x1 + span); x++) {
+            float cover = 0;
+            for (const Near &n : disc) {
+                if (cover >= n.reach)
+                    break;   /* none further off covers more */
+                const int u = x + n.dx, v = y + n.dy;
+                if (u >= 0 && v >= 0 && u < c->w() && v < c->h())
+                    cover = std::max(cover, std::min(cover_at(u, v), n.reach));
+            }
+            c->paint(x, y, cover, kBlack);
+        }
+}
+
+Colour traffic_colour(const std::string &traffic) { return traffic == "yellow" ? kYellow : traffic == "red" ? kRed : kGreen; }
+
 /* The distance as its number and its unit ("450", "m"); both empty when
  * either has a character its lettering lacks. */
 void distance_parts(const std::string &dist, std::vector<uint32_t> *number, std::vector<uint32_t> *unit)
@@ -342,6 +392,62 @@ void draw_card_lanes(const std::string &lanes, float scale, unsigned w, unsigned
         if (icon.icon)
             paint_icon(&c, icon, x0 + line / 2 + i * cell + (cell - size) / 2, top, size, kLaneGrey);
     }
+}
+
+void draw_card_eta(const Eta &eta, float scale, unsigned w, unsigned h, CardImage *out)
+{
+    Canvas c(w, h, out);
+    if (eta.empty() || !w || !h)
+        return;
+    struct Column {
+        std::vector<uint32_t> value, label;
+        Colour colour;
+        float value_w, label_w, w;
+    };
+    const float value_px = kDigitPx * scale, label_px = kLabelPx * scale;
+    std::vector<Column> cols;
+    const auto column = [&](const std::string &value, const std::string &label, Colour colour) {
+        Column col;
+        if (value.empty() || !characters(value, &col.value) || !lettered(kCardDigits, col.value) || !characters(label, &col.label) ||
+            !lettered(kCardText, col.label))
+            return;
+        col.colour = colour;
+        col.value_w = text_width(kCardDigits, col.value, value_px);
+        col.label_w = text_width(kCardText, col.label, label_px);
+        col.w = std::max(col.value_w, col.label_w);
+        cols.push_back(col);
+    };
+    column(eta.arrival, "arrival", kWhite);
+    column(eta.left, eta.left_unit, traffic_colour(eta.traffic));
+    column(eta.dist, eta.dist_unit, kWhite);
+
+    const float edge = (float)card_detail::scaled(card_detail::kEtaEdge, scale), gap = card_detail::kEtaGap * scale;
+    const auto width = [&] {
+        float all = -gap;
+        for (const Column &col : cols)
+            all += col.w + gap;
+        return all;
+    };
+    while (!cols.empty() && width() > w - 2 * edge)
+        cols.erase(cols.begin());   /* no room: from the left */
+
+    /* the lettering on a picture of its own, from the right edge; then the edge under it, and it over the edge */
+    CardImage letters;
+    Canvas lettering(w, h, &letters);
+    const float value_base = edge + kEtaValueBase * scale, label_base = edge + kEtaLabelBase * scale;
+    float right = w - edge;
+    for (auto col = cols.rbegin(); col != cols.rend(); ++col) {
+        const float left = right - col->w;
+        paint_text(&lettering, kCardDigits, col->value, std::floor(left + (col->w - col->value_w) / 2), value_base, value_px, col->colour);
+        paint_text(&lettering, kCardText, col->label, std::floor(left + (col->w - col->label_w) / 2), label_base, label_px, kLabelGrey);
+        right = left - gap;
+    }
+    paint_edge(&c, letters, edge);
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) {
+            const uint8_t *p = &letters.rgba[((size_t)y * w + x) * 4];
+            c.paint((int)x, (int)y, p[3] / 255.0f, Colour{p[0], p[1], p[2]});
+        }
 }
 
 }  // namespace woc

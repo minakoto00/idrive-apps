@@ -40,9 +40,9 @@
  * (set_sport, from the app, which reads the driving mode). The cluster's
  * map is not touched.
  *
- * The turn card (set_hud_card, hud_card.h) is drawn by the HUD's feed beside
- * its map, from the turn the app tells (set_turn); both are kept for a HUD
- * feed made later. */
+ * The turn card and the arrival (set_hud_card, hud_card.h) are drawn by the
+ * HUD's feed beside and in its map, from the turn and the trip the app
+ * tells (set_turn, set_eta); all are kept for a HUD feed made later. */
 #ifndef WOC_MAP_FEEDS_H
 #define WOC_MAP_FEEDS_H
 
@@ -92,7 +92,7 @@ public:
      * lasts, so a mode the app no longer reports never keeps the map away. */
     void set_sport(bool sport, int64_t now_ms);
     static constexpr int64_t kSportHoldMs = 90000;
-    /* The turn card's settings, kept for a HUD feed made later. */
+    /* The turn card's and the arrival's settings, kept for a HUD feed made later. */
     void set_hud_card(const CardConfig &c);
     const CardConfig &hud_card() const { return base_.hud_card; }
     /* The next turn as the app read it; an empty one: none. A turn counts
@@ -100,6 +100,9 @@ public:
      * never shows a turn the app no longer reports. */
     void set_turn(const Turn &t, int64_t now_ms);
     static constexpr int64_t kTurnHoldMs = 5000;
+    /* The trip as the app read it, for the arrival; an empty one: none. It
+     * counts for kTurnHoldMs too, told again while it lasts. */
+    void set_eta(const Eta &e, int64_t now_ms);
     int hud_offset_x() const { return base_.hud_offset_x; }
     int hud_offset_y() const { return base_.hud_offset_y; }
     /* The cluster map layer's guide_hold. */
@@ -190,6 +193,8 @@ private:
     int64_t sport_at_ms_ = 0;       /* when it was told */
     Turn turn_;                     /* the next turn, as last told */
     int64_t turn_at_ms_ = 0;        /* when it was told */
+    Eta eta_;                       /* the trip, as last told */
+    int64_t eta_at_ms_ = 0;         /* when it was told */
     std::unique_ptr<MapFeed> cluster_, hud_;
     std::vector<uint8_t> copy_;   /* a picture on its way from one feed to the other */
     uint64_t id_ = 0;   /* the newest frame's */

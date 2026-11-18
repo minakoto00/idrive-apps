@@ -13,9 +13,10 @@
 
 namespace woc {
 
-const char *const kMapStateKeys[12] = {"cluster",      "hud",            "hud_width_pct",  "hud_offset_x",
+const char *const kMapStateKeys[14] = {"cluster",      "hud",            "hud_width_pct",  "hud_offset_x",
                                        "hud_offset_y", "hud_keep_shown", "hud_hide_sport", "hud_card",
-                                       "hud_card_pct", "hud_card_x",     "hud_card_y",     "hud_card_crop"};
+                                       "hud_card_pct", "hud_card_x",     "hud_card_y",     "hud_card_crop",
+                                       "hud_eta",      "hud_miles"};
 
 namespace {
 
@@ -29,7 +30,7 @@ std::string trim(const std::string &s)
  * wide, -800..800 px from the centre, kept shown (1) or not (0), hidden in a
  * Sport mode (1) or not (0), the turn card on (1) or off (0), 50-150 % of its
  * size, -800..800 px from its place, 0-40 % of the map's height cut while
- * it is on. */
+ * it is on, the arrival on (1) or off (0), miles (1) or not (0). */
 bool valid(const std::string &key, const std::string &value)
 {
     char *end = nullptr;

@@ -55,6 +55,8 @@ void define_keys(cld::Config *cfg)
     cfg->define("hud_card_x", "0");
     cfg->define("hud_card_y", "0");
     cfg->define("hud_card_crop", "20");
+    cfg->define("hud_eta", "0");
+    cfg->define("hud_miles", "0");
     cfg->define("hud_scale_down", "1");
     cfg->define("hud_round_corners", "1");
     cfg->define("hud_black_background", "1");

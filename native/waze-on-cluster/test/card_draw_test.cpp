@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 minakoto
 /* The HUD turn card's pictures (card_draw.h): the row with the street, the
- * arrow and the distance, and the lanes. What is where and in which colour,
- * read from the pixels; the measures are the design's at 100 % (a row 44
- * high with a 36x36 arrow at its right end, lanes 36 wide and 36 high). */
+ * arrow and the distance, the lanes, and the arrival. What is where and in
+ * which colour, read from the pixels; the measures are the design's at
+ * 100 % (a row 44 high with a 36x36 arrow at its right end, lanes 36 wide
+ * and 36 high, the arrival's block 277x44). */
 #include "card_draw.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace woc;
@@ -327,6 +330,236 @@ static void the_lanes()
     expect(half.x0 >= 109 - 38 && half.x0 <= 109 - 36 && half.x1 >= 107, "at half size two lanes are 18 wide each");
 }
 
+static Eta trip(const char *arrival, const char *left, const char *left_unit, const char *dist, const char *dist_unit,
+                const char *traffic = "green")
+{
+    Eta e;
+    e.arrival = arrival;
+    e.left = left;
+    e.left_unit = left_unit;
+    e.dist = dist;
+    e.dist_unit = dist_unit;
+    e.traffic = traffic;
+    return e;
+}
+
+static CardImage arrival(const Eta &e, float scale = 1.0f, unsigned w = 285, unsigned h = 52)
+{
+    CardImage m;
+    draw_card_eta(e, scale, w, h, &m);
+    return m;
+}
+
+/* Lettering, not its black edge. */
+static bool lit(const CardImage &m, int x, int y)
+{
+    const uint8_t *p = px(m, x, y);
+    return p[3] > 24 && (p[0] > 60 || p[1] > 60 || p[2] > 60);
+}
+
+/* The columns of lettering, left to right: runs of x with lettering, less
+ * than 12 apart within one. */
+static std::vector<std::pair<int, int>> columns(const CardImage &m)
+{
+    std::vector<std::pair<int, int>> runs;
+    for (int x = 0; x < (int)m.w; x++) {
+        bool any = false;
+        for (int y = 0; y < (int)m.h && !any; y++)
+            any = lit(m, x, y);
+        if (!any)
+            continue;
+        if (!runs.empty() && x - runs.back().second < 12)
+            runs.back().second = x;
+        else
+            runs.push_back({x, x});
+    }
+    return runs;
+}
+
+/* In x0..x1, y0..y1: the solid lettering pixels that are `c` (within 1),
+ * and those that are not c nor a shade of it over the black edge. */
+static void shades(const CardImage &m, int x0, int y0, int x1, int y1, int r, int g, int b, int *full, int *other)
+{
+    *full = *other = 0;
+    const int top = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            const uint8_t *p = px(m, x, y);
+            if (p[3] < 250 || !lit(m, x, y))
+                continue;
+            if (abs(p[0] - r) <= 1 && abs(p[1] - g) <= 1 && abs(p[2] - b) <= 1) {
+                (*full)++;
+                continue;
+            }
+            const float k = (p[0] > p[1] ? (p[0] > p[2] ? p[0] : p[2]) : (p[1] > p[2] ? p[1] : p[2])) / (float)top;
+            if (abs(p[0] - (int)(r * k + 0.5f)) > 6 || abs(p[1] - (int)(g * k + 0.5f)) > 6 || abs(p[2] - (int)(b * k + 0.5f)) > 6)
+                (*other)++;
+        }
+}
+
+/* The lowest row with lettering in x0..x1, y0..y1. */
+static int bottom_row(const CardImage &m, int x0, int x1, int y0, int y1)
+{
+    int bottom = -1;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
+            if (lit(m, x, y))
+                bottom = y;
+    return bottom;
+}
+
+/* Lettering wholly covering its pixel: white, green or the labels' grey. */
+static bool core(const CardImage &m, int x, int y)
+{
+    static const int kFull[][3] = {{255, 255, 255}, {48, 209, 88}, {152, 152, 159}};
+    const uint8_t *p = px(m, x, y);
+    for (const auto &c : kFull)
+        if (p[3] >= 250 && abs(p[0] - c[0]) <= 1 && abs(p[1] - c[1]) <= 1 && abs(p[2] - c[2]) <= 1)
+            return true;
+    return false;
+}
+
+/* Every pixel lettering wholly covers has solid ink d pixels from it each
+ * way (lettering or its black edge), and no ink is more than `far` from
+ * lettering. */
+static bool edged(const CardImage &m, int d, int far)
+{
+    for (int y = 0; y < (int)m.h; y++)
+        for (int x = 0; x < (int)m.w; x++) {
+            if (core(m, x, y)) {
+                const int at[4][2] = {{x - d, y}, {x + d, y}, {x, y - d}, {x, y + d}};
+                for (const auto &a : at)
+                    if (a[0] < 0 || a[1] < 0 || a[0] >= (int)m.w || a[1] >= (int)m.h || px(m, a[0], a[1])[3] < 250)
+                        return false;
+            }
+            if (alpha(m, x, y) > 24) {
+                bool near = false;
+                for (int v = y - far; v <= y + far && !near; v++)
+                    for (int u = x - far; u <= x + far && !near; u++)
+                        near = u >= 0 && v >= 0 && u < (int)m.w && v < (int)m.h && lit(m, u, v);
+                if (!near)
+                    return false;
+            }
+        }
+    return true;
+}
+
+/* The arrival at 100 %: a picture 285x52, its block 277x44 4 px in from
+ * each side; three columns from the right edge, 26 apart, each a value (28 px
+ * digits, its baseline 22 below the block's top: y 26) over a label (16 px,
+ * its baseline at 42: y 46), centred on the wider of the two; a 4 px black
+ * edge under all the lettering. */
+static void the_arrival()
+{
+    CardImage m = arrival(Eta());
+    expect(m.w == 285 && m.h == 52 && m.rgba.size() == 285u * 52 * 4 && !ink(m, 0, 0, 284, 51), "no trip: nothing drawn");
+
+    const Eta full = trip("17:42", "23", "min", "8.8", "km");
+    m = arrival(full);
+    const std::vector<std::pair<int, int>> cols = columns(m);
+    expect(cols.size() == 3, "a trip: three columns, the arrival, the time left and the distance");
+    if (cols.size() != 3)
+        return;
+    expect(cols[2].second >= 276 && cols[2].second <= 281 && box(m).x1 <= 284, "the last ends at the block's right edge");
+    expect(cols[1].first - cols[0].second - 1 >= 26 && cols[1].first - cols[0].second - 1 <= 32 &&
+               cols[2].first - cols[1].second - 1 >= 26 && cols[2].first - cols[1].second - 1 <= 32,
+           "the columns 26 apart");
+    int full_px, other;
+    shades(m, cols[0].first, 0, cols[0].second, 29, 255, 255, 255, &full_px, &other);
+    expect(full_px > 60 && other == 0, "the arrival's value white");
+    shades(m, cols[1].first, 0, cols[1].second, 29, 48, 209, 88, &full_px, &other);
+    expect(full_px > 30 && other == 0, "the time left in the traffic's colour, green");
+    shades(m, cols[2].first, 0, cols[2].second, 29, 255, 255, 255, &full_px, &other);
+    expect(full_px > 30 && other == 0, "the distance white");
+    bool grey = true;
+    for (const auto &c : cols) {
+        shades(m, c.first, 31, c.second, 51, 152, 152, 159, &full_px, &other);
+        grey = grey && full_px > 4 && other == 0;
+    }
+    expect(grey, "each label grey");
+    const int value_bottom = bottom_row(m, cols[0].first, cols[0].second, 0, 29);
+    const int label_bottom = bottom_row(m, cols[0].first, cols[0].second, 31, 51);
+    /* the lowest row of lettering within a pixel of its baseline (bold digits reach a little below it) */
+    expect(value_bottom >= 25 && value_bottom <= 27 && !ink(m, 0, 0, 284, 0), "the values on their baseline, 22 below the block's top");
+    expect(label_bottom >= 45 && label_bottom <= 47, "the labels on theirs, at 42");
+    const Box value = [&] {
+        Box b;
+        for (int y = 0; y <= 29; y++)
+            for (int x = cols[0].first; x <= cols[0].second; x++)
+                if (lit(m, x, y)) {
+                    b.x0 = x < b.x0 ? x : b.x0;
+                    b.x1 = x > b.x1 ? x : b.x1;
+                }
+        return b;
+    }();
+    Box label;
+    for (int y = 31; y <= 51; y++)
+        for (int x = cols[0].first; x <= cols[0].second; x++)
+            if (lit(m, x, y)) {
+                label.x0 = x < label.x0 ? x : label.x0;
+                label.x1 = x > label.x1 ? x : label.x1;
+            }
+    expect(label.x1 - label.x0 < value.x1 - value.x0 - 10 && abs((label.x0 + label.x1) - (value.x0 + value.x1)) <= 4,
+           "\"arrival\" centred under its wider value");
+    int black = 0;
+    for (int y = 0; y < 52; y++)
+        for (int x = 0; x < 285; x++)
+            black += alpha(m, x, y) >= 250 && px(m, x, y)[0] <= 4 && px(m, x, y)[1] <= 4 && px(m, x, y)[2] <= 4;
+    expect(black > 1000 && edged(m, 3, 6), "a black edge 4 px around all the lettering, and no further");
+
+    /* a column whose value is empty is left out; the others stay where they are */
+    const CardImage no_arrival = arrival(trip("", "23", "min", "8.8", "km"));
+    bool same = columns(no_arrival).size() == 2 && !ink(no_arrival, 0, 0, cols[1].first - 6, 51);
+    for (int y = 0; y < 52 && same; y++)
+        for (int x = cols[1].first - 5; x < 285 && same; x++)
+            same = !memcmp(px(no_arrival, x, y), px(m, x, y), 4);
+    expect(same, "no arrival: the time left and the distance as they were, nothing left of them");
+    const CardImage no_left = arrival(trip("17:42", "", "min", "8.8", "km"));
+    shades(no_left, 0, 0, 284, 51, 48, 209, 88, &full_px, &other);
+    expect(columns(no_left).size() == 2 && full_px == 0, "no time left: no green column");
+    const CardImage no_dist = arrival(trip("17:42", "23", "min", "", "km"));
+    const std::vector<std::pair<int, int>> two = columns(no_dist);
+    shades(no_dist, two.empty() ? 0 : two.back().first, 0, 284, 29, 48, 209, 88, &full_px, &other);
+    expect(two.size() == 2 && two.back().second >= 270 && full_px > 30, "no distance: the time left at the right edge");
+    expect(!ink(arrival(trip("", "", "min", "", "km")), 0, 0, 284, 51), "no value at all: nothing drawn");
+    const CardImage hours = arrival(trip("19:05", "1:05", "hr", "112", "km"));
+    expect(columns(hours).size() == 3, "an hour or more: the time left with its colon, in hours");
+
+    /* the traffic's colour */
+    const struct {
+        const char *name;
+        int r, g, b;
+    } colours_of[] = {{"green", 48, 209, 88}, {"yellow", 255, 159, 10}, {"red", 255, 69, 58}};
+    bool coloured = true;
+    for (const auto &c : colours_of) {
+        shades(arrival(trip("17:42", "23", "min", "8.8", "km", c.name)), cols[1].first, 0, cols[1].second, 29, c.r, c.g, c.b,
+               &full_px, &other);
+        coloured = coloured && full_px > 30 && other == 0;
+    }
+    expect(coloured, "the time left green, yellow or red as the traffic is");
+    expect(arrival(trip("17:42", "23", "min", "8.8", "km", "")).rgba == m.rgba &&
+               arrival(trip("17:42", "23", "min", "8.8", "km", "purple")).rgba == m.rgba,
+           "no traffic, or one this build does not know: green");
+
+    /* never drawn in part */
+    expect(columns(arrival(trip("17h42", "23", "min", "8.8", "km"))).size() == 2, "a value with a character the digits lack: its column left out");
+    expect(columns(arrival(trip("17:42", "23", "\xe5\x88\x86", "8.8", "km"))).size() == 2,
+           "a label with a letter the lettering lacks: its column left out");
+    const CardImage narrow = arrival(full, 1.0f, 160, 52);
+    const std::vector<std::pair<int, int>> fit = columns(narrow);
+    shades(narrow, fit.empty() ? 0 : fit.front().first, 0, fit.empty() ? 0 : fit.front().second, 29, 48, 209, 88, &full_px, &other);
+    expect(fit.size() == 2 && full_px > 30, "no room for all three: the arrival left out first");
+
+    /* its size */
+    const CardImage big = arrival(full, 1.5f, 428, 78);
+    const std::vector<std::pair<int, int>> big_cols = columns(big);
+    expect(big_cols.size() == 3 && big_cols.back().second >= 416 && big_cols.back().second <= 421, "one and a half: the columns end 6 in");
+    const int big_value = big_cols.empty() ? -1 : bottom_row(big, big_cols[0].first, big_cols[0].second, 0, 44);
+    const int big_label = big_cols.empty() ? -1 : bottom_row(big, big_cols[0].first, big_cols[0].second, 46, 77);
+    expect(big_value >= 38 && big_value <= 40 && big_label >= 68 && big_label <= 70, "its baselines at 6 + 33 and 6 + 63");
+    expect(edged(big, 5, 8), "and its black edge 6 px");
+}
+
 int main()
 {
     the_row();
@@ -334,6 +567,7 @@ int main()
     the_street();
     its_size();
     the_lanes();
+    the_arrival();
     if (failures)
         return 1;
     printf("card_draw_test: ok\n");

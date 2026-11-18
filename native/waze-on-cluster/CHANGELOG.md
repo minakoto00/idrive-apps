@@ -8,6 +8,9 @@ Maps on cluster. The map on the cluster stays. Off by default.
 Experimental: the next turn beside the HUD map, with its street, distance and
 lanes, set from Maps on cluster. Off by default.
 
+Experimental: the arrival time, the time left and the distance left on the HUD
+map, set from Maps on cluster. Off by default.
+
 ## 0.21.8
 
 On iDrive 8, install the Cluster renderer update too: the map returns to the

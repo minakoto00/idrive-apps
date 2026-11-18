@@ -5,9 +5,16 @@
 
     python3 tools/bake_card_font.py --font NotoSans-Regular.ttf > src/hud_card_font.cpp
 
+src/hud_card_font.cpp is baked from the unhinted NotoSans-Regular.ttf (2.015,
+notofonts.github.io fonts/NotoSans/unhinted/ttf/) cut to the characters of
+the Google Fonts latin subset of Noto Sans (pyftsubset --unicodes=<that
+file's cmap>); baked from the whole file, five marks (ª ² ³ ¹ º) come out a
+little different.
+
 Two sets of glyphs, each one size, drawn smaller by the card (card_draw.cpp):
-the text (street names, the distance's unit) and the digits (the distance,
-a roundabout's exit). Each glyph is its coverage, 4 bits a pixel. The text
+the text (street names, units, the arrival's labels) and the digits (the
+distance, a roundabout's exit, the arrival's times). Each glyph is its
+coverage, 4 bits a pixel. The text
 set is the font's Latin letters (Basic Latin, Latin-1, Latin Extended-A, the
 Romanian comma letters) and a few marks, as far as the font has them: a
 street name with a letter outside the set is not drawn.
@@ -27,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 SS = 4                      # each glyph is drawn SS times its size, then averaged down
 TEXT_PX, DIGIT_PX = 40, 60  # card_draw.cpp draws at most these sizes
 TEXT_RANGES = [(0x20, 0x7E), (0xA0, 0x17F), (0x218, 0x21B), (0x2013, 0x2014), (0x2018, 0x201E), (0x2026, 0x2026)]
-DIGITS = "0123456789.,' "
+DIGITS = "0123456789.,:' "
 
 
 def font_chars(path):

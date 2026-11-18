@@ -401,6 +401,17 @@ letters only, so a street's name with other letters is left out and the
 arrow and the distance still show. The app's notes
 (`{"cmd":"note","text"}`) go to this tool's log, which Save logs collects.
 
+**The arrival (experimental).** With the app's **Arrival on HUD** ticked,
+the HUD map's lower right corner shows the trip as Apple Maps' CarPlay ETA card
+does: the arrival time, the time left (green, yellow or red as the traffic
+is) and the distance, each over its label, drawn as lettering with a black
+edge, which the HUD shows as a thin cut in the map. It is on by itself or
+with the turn card, sized by the card's size but not moved by its
+position, and the map is shorter only for the turn card. The app tells the
+trip (`{"cmd":"eta",...}`) again every 2 s; a trip not told for 5 s goes.
+The app converts the distances to the unit its **Distances in miles** sets. The
+labels are fixed English words, as the lettering has Latin letters only.
+
 ### Settings
 
 Settings are in `waze-on-cluster.conf` (documented inline), which each

@@ -88,9 +88,10 @@
  * part for the HUD (HudPart, layout_state.h hud_part) to the size it is
  * shown at, so it looks as it does with woc/map.
  *
- * The HUD's feed also draws the turn card (card_layers.h) beside its map:
- * the card's settings (set_hud_card) and the turn the app tells (set_turn); not
- * while hosted, where the map is on the host's scene. */
+ * The HUD's feed also draws the turn card and the arrival (card_layers.h)
+ * beside and in its map: their settings (set_hud_card) and the turn and the
+ * trip the app tells (set_turn, set_eta); not while hosted, where the map
+ * is on the host's scene. */
 #ifndef WOC_MAP_FEED_H
 #define WOC_MAP_FEED_H
 
@@ -159,7 +160,7 @@ struct FeedConfig {
      * and height are multiples of 4; else as pan_blocks decides, with one
      * log line */
     bool always_packed = false;
-    /* On the HUD: the turn card beside the map (hud_card.h). */
+    /* On the HUD: the turn card beside the map and the arrival in it (hud_card.h). */
     CardConfig hud_card;
 };
 
@@ -192,6 +193,8 @@ struct FeedStatus {
     unsigned hud_card_pct = kCardDefaultPct;   /* its size */
     int hud_card_x = 0, hud_card_y = 0;        /* and where it is moved to from its place by the map */
     unsigned hud_card_crop = 0;                /* % of the HUD map's height cut while it is on */
+    bool hud_eta = false;                      /* the arrival on the HUD (MapFeeds) */
+    bool hud_miles = false;                    /* the app's distances in miles (told back only) */
 };
 
 /* Whether a status is worth a log line: its state, reason or target differs
@@ -260,10 +263,12 @@ public:
     /* The HUD map kept shown over the stock HMI's pop-ups or not
      * (FeedConfig::hud_keep_shown), at once. */
     void set_hud_keep_shown(bool keep);
-    /* The turn card's settings (FeedConfig::card), at once, on the HUD. */
+    /* The turn card's and the arrival's settings (FeedConfig::card), at once, on the HUD. */
     void set_hud_card(const CardConfig &c);
     /* The turn the card draws; an empty one: none. */
     void set_turn(const Turn &t) { hud_card_.set_turn(t); }
+    /* The trip the arrival draws; an empty one: none. */
+    void set_eta(const Eta &e) { hud_card_.set_eta(e); }
     int card_offset_x() const { return hud_card_.dx(); }
     int card_offset_y() const { return hud_card_.dy(); }
     /* A layer to take frames: made, and not reported disabled by

@@ -71,6 +71,8 @@
  *                  {"cmd":"hud-card-size","hud_card_pct":50..150}
  *                  {"cmd":"hud-card-pos","hud_card_x":-800..800,"hud_card_y":-800..800}
  *                  {"cmd":"hud-card-crop","hud_card_crop":0..40}
+ *                  {"cmd":"hud-eta","on":0|1}
+ *                  {"cmd":"hud-miles","on":0|1}
  *                                   the map on the cluster on or off, on the HUD on
  *                                   or off, the HUD's size
  *                                   (0: the default box), where it is moved from
@@ -80,19 +82,22 @@
  *                                   card on or off, its size, where it is
  *                                   moved from its place by the map and how much
  *                                   of the HUD map's height is cut while it is on
- *                                   (%, half at the top, half at the bottom), saved for the
+ *                                   (%, half at the top, half at the bottom), the
+ *                                   HUD's arrival on or off and the distances in
+ *                                   miles or not, saved for the
  *                                   render's next start as "cluster", "hud",
  *                                   "hud_width_pct", "hud_offset_x", "hud_offset_y",
  *                                   "hud_keep_shown", "hud_hide_sport", "hud_card",
- *                                   "hud_card_pct", "hud_card_x", "hud_card_y" and
- *                                   "hud_card_crop" in MAP_STATE
+ *                                   "hud_card_pct", "hud_card_x", "hud_card_y",
+ *                                   "hud_card_crop", "hud_eta" and "hud_miles" in MAP_STATE
  *                                   (the app changes the running render itself).
  *                                   Changes are written together MAP_SAVE_MS
  *                                   after the last one; the reply (cluster-reply,
  *                                   hud-reply, hud-size-reply, hud-pos-reply,
  *                                   hud-keep-shown-reply, hud-hide-sport-reply,
  *                                   hud-card-reply, hud-card-size-reply,
- *                                   hud-card-pos-reply, hud-card-crop-reply)
+ *                                   hud-card-pos-reply, hud-card-crop-reply,
+ *                                   hud-eta-reply, hud-miles-reply)
  *                                   follows the write and carries ok, the values
  *                                   saved, reason and the settings in effect.
  *                                   With "profile":"<id>"|null and "own":0|1
@@ -345,16 +350,18 @@ var REBOOT_WAIT_MS = parseInt(process.env.WOC_REBOOT_WAIT_MS, 10) || 180000;
  * one every release starts with (moveMapSettings, moveFeatures). */
 var LOCAL_CONF = process.env.WOC_LOCAL_CONF || '/var/opt/waze-on-cluster/waze-on-cluster.local.conf';
 /* Where the map shows and the HUD map's size, place, whether it stays
- * shown over BMW's pop-ups and whether it is hidden in a Sport mode, and the
- * HUD's turn card (on or off, its size, its place), as the
+ * shown over BMW's pop-ups and whether it is hidden in a Sport mode, the
+ * HUD's turn card (on or off, its size, its place), and the HUD's arrival
+ * (on or off) and the distances' unit, as the
  * app chose them: the render reads this file (its map_state_file) over its
  * configuration. Not in LOCAL_CONF, which waze-on-cluster 0.8 refuses to
  * start with any of MAP_KEYS in. */
 var MAP_STATE = path.join(STATE_DIR, 'map.state.conf');
 var MAP_KEYS = ['cluster', 'hud', 'hud_width_pct', 'hud_offset_x', 'hud_offset_y', 'hud_keep_shown', 'hud_hide_sport',
-    'hud_card', 'hud_card_pct', 'hud_card_x', 'hud_card_y', 'hud_card_crop'];
+    'hud_card', 'hud_card_pct', 'hud_card_x', 'hud_card_y', 'hud_card_crop', 'hud_eta', 'hud_miles'];
 /* Keys added after the first sets were saved: one missing from a saved set is its default. */
-var MAP_KEYS_ADDED = ['hud_keep_shown', 'hud_hide_sport', 'hud_card', 'hud_card_pct', 'hud_card_x', 'hud_card_y', 'hud_card_crop'];
+var MAP_KEYS_ADDED = ['hud_keep_shown', 'hud_hide_sport', 'hud_card', 'hud_card_pct', 'hud_card_x', 'hud_card_y', 'hud_card_crop',
+    'hud_eta', 'hud_miles'];
 var CARD_MIN_PCT = 50, CARD_MAX_PCT = 150;   /* the turn card's size, % of the drawn one */
 var CARD_CROP_MAX = 40;   /* the HUD map's height cut while the turn card is on, % */
 /* The opt-in settings: the render reads this file (its features_file) over
@@ -532,7 +539,7 @@ var PROFILES_FILE = path.join(STATE_DIR, 'profiles.json');
 var PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@+={}-]{0,127}$/;
 var MAX_OWN = 16;
 var MAP_DEFAULTS = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0, hud_hide_sport: 0,
-    hud_card: 0, hud_card_pct: 100, hud_card_x: 0, hud_card_y: 0, hud_card_crop: 20 };
+    hud_card: 0, hud_card_pct: 100, hud_card_x: 0, hud_card_y: 0, hud_card_crop: 20, hud_eta: 0, hud_miles: 0 };
 var profiles = null;          /* PROFILES_FILE as read at the start, and changed since */
 var currentProfile;           /* the profile the app last told (null: none; undefined: not told since the start) */
 var restored = false;         /* MAP_STATE written from PROFILES_FILE at the start, not yet told to the app */
@@ -689,7 +696,7 @@ function profileCmd(msg, sock) {
  * driver has own settings) is saved only while no driver has own settings:
  * the shared settings are then the only ones. */
 var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'hud-hide-sport',
-    'hud-card', 'hud-card-size', 'hud-card-pos', 'hud-card-crop'];
+    'hud-card', 'hud-card-size', 'hud-card-pos', 'hud-card-crop', 'hud-eta', 'hud-miles'];
 function ownSettings() { return !!profiles && profilesInUse(profiles); }
 function mapWriteRefusal(msg) {
     if (!('profile' in msg)) return ownSettings() ? 'drivers have their own map settings: update Maps on cluster' : null;
@@ -3225,6 +3232,17 @@ function handle(line, sock) {
             return;
         }
         saveMapSettings(sock, 'hud-card-crop-reply', { hud_card_crop: crop }, 'the HUD map height with the turn card');
+        return;
+    }
+    /* The HUD's arrival, and the distances' unit (the app converts them). */
+    if (msg.cmd === 'hud-eta') {
+        if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'hud-eta-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
+        saveMapSettings(sock, 'hud-eta-reply', { hud_eta: msg.on }, 'the HUD arrival');
+        return;
+    }
+    if (msg.cmd === 'hud-miles') {
+        if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'hud-miles-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
+        saveMapSettings(sock, 'hud-miles-reply', { hud_miles: msg.on }, 'the HUD distances in miles');
         return;
     }
     /* View, layout and profile settings can change while a patch operation is busy. */

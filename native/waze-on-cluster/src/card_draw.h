@@ -18,7 +18,18 @@
  *
  * The lanes: up to kCardLanes places 36 wide at 100 %, ending at the right
  * edge, a dashed grey line between them; each lane is its arrows' icon, the
- * arrow to take white, the others grey. */
+ * arrow to take white, the others grey.
+ *
+ * The arrival, after Apple Maps' CarPlay ETA card: up to three columns from
+ * the right edge, 26 apart at 100 %, the arrival time, the time left and
+ * the distance, each a value (28 px digits) over its label (16 px grey
+ * lettering: "arrival", then the units the app tells), centred on the
+ * wider of the two. The arrival and the distance are white, the time left
+ * green, yellow or red as the traffic is. All of it has a black edge
+ * (hud_card.h kEtaEdge) under it: black shows nothing on a HUD, so the
+ * edge cuts the map back around each letter. A column whose value is empty,
+ * or with a character its lettering lacks, is left out; and what has no
+ * room, from the left. */
 #ifndef WOC_CARD_DRAW_H
 #define WOC_CARD_DRAW_H
 
@@ -39,6 +50,9 @@ struct CardImage {
 void draw_card_row(const Turn &turn, float scale, unsigned w, unsigned h, CardImage *out);
 /* The lanes ("s*,s+r*,r", hud_card.h), w x h, drawn at `scale`. */
 void draw_card_lanes(const std::string &lanes, float scale, unsigned w, unsigned h, CardImage *out);
+/* The arrival for a trip, w x h, drawn at `scale` (1: a block 44 high,
+ * kEtaEdge in from each side). */
+void draw_card_eta(const Eta &eta, float scale, unsigned w, unsigned h, CardImage *out);
 
 }  // namespace woc
 
