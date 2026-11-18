@@ -19,14 +19,18 @@
  *                    off, its size (50-150 %), where it is from its place by the map (patchd saves them)
  *                   {"cmd":"hud","hud_card_crop":"0".."40"}  the HUD map that much shorter while the card is on,
  *                    cut at its top and bottom (patchd saves it)
+ *                   {"cmd":"hud","hud_eta":"0"|"1"|"hud_miles":"0"|"1"}  the HUD's arrival on or off, its
+ *                    distances in miles or metric (patchd saves them)
  *                   {"cmd":"turn","arrow","exit","dist","road","lanes"}  the next turn for the card (turn_guide.js)
+ *                   {"cmd":"eta","arrival","left","left_unit","dist","dist_unit","traffic"}  the trip's arrival
+ *                    (turn_guide.js; arrival, left and dist empty: none)
  *                   {"cmd":"drive","sport":"0"|"1"}  the car in a Sport mode or not (drive_mode.js)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
  *                    "hud_state","hud_width_pct","hud_standard_pct","hud_max_pct","hud_x","hud_y","hud_room_x","hud_room_y",
  *                    "hud_keep_shown","hud_hide_sport",
- *                    "hud_card","hud_card_pct","hud_card_x","hud_card_y","hud_card_crop"}
- *                   (hud_keep_shown, hud_hide_sport and hud_card 0|1, each absent from a tool before it;
+ *                    "hud_card","hud_card_pct","hud_card_x","hud_card_y","hud_card_crop","hud_eta","hud_miles"}
+ *                   (hud_keep_shown, hud_hide_sport, hud_card, hud_eta and hud_miles 0|1, each absent from a tool before it;
  *                    hud_state "sport": the HUD map hidden while the car is in a Sport mode; hud_standard_pct:
  *                    the default size's width where it is not iDrive 7's, as on iDrive 8)
  *                   (unsupported: the head unit refuses the tool, which stays idle;
@@ -432,14 +436,18 @@ function renderCommands(s) {
     if (Number.isInteger(s.hud_card_crop)) {
         hud.hud_card_crop = String(s.hud_card_crop);
     }
+    /* the arrival and the distances' unit: absent from a patchd before them */
+    ['hud_eta', 'hud_miles'].filter((k) => s[k] === 0 || s[k] === 1).forEach((k) => {
+        hud[k] = on(s[k]);
+    });
     return shows.map((d) => ({ cmd: d, on: on(s[d]) })).concat([hud]);
 }
 
 /* Whether the render's status shows map settings as patchd keeps them. */
-/* The turn card's settings in s as rs's fields name them; each absent from
+/* The turn card's and the arrival's settings in s as rs's fields name them; each absent from
  * a patchd or a render before it. Its place is not compared: the render
  * reports it as far as it goes. */
-const CARD_FIELDS = ['hud_card', 'hud_card_pct', 'hud_card_crop'];
+const CARD_FIELDS = ['hud_card', 'hud_card_pct', 'hud_card_crop', 'hud_eta', 'hud_miles'];
 
 function renderShows(rs, s) {
     return rs.cluster === s.cluster && rs.hud === s.hud && rs.hud_width_pct === s.hud_width_pct &&
@@ -1059,6 +1067,46 @@ class WazeClusterControl extends EventEmitter {
     hudCardPositionText() {
         const at = this.hudCardOffset();
         return t('Turn card position: {0}', at ? offsetText(at[0], at[1], t('Standard')) : '—');
+    }
+
+    /* ---- the arrival on the HUD, and the distances' unit ---- */
+    /* True while the arrival is on, false while it is off; null while the
+     * render has not said, or has none. */
+    hudEta() {
+        if (this._loading()) {
+            return null;
+        }
+        const v = this.renderStatus && this.renderStatus.hud_eta;
+        return v === 0 || v === 1 ? v === 1 : null;
+    }
+    /* Ticked and unticked as the turn card is: only with the map on the HUD. */
+    canToggleHudEta() {
+        return this.canChangeHudSize() && this.hudEta() !== null && !this.native();
+    }
+    /* Flips it: the render at once, patchd saves it; the render's next status shows it. */
+    toggleHudEta() {
+        if (this.canToggleHudEta()) {
+            const on = !this.hudEta();
+            this._write([[{ cmd: 'hud', hud_eta: on ? '1' : '0' }, { cmd: 'hud-eta', on: on ? 1 : 0 }]]);
+        }
+    }
+    /* True while the HUD's distances are in miles, false while metric;
+     * null while the render has not said, or has no such setting. */
+    hudMiles() {
+        if (this._loading()) {
+            return null;
+        }
+        const v = this.renderStatus && this.renderStatus.hud_miles;
+        return v === 0 || v === 1 ? v === 1 : null;
+    }
+    canToggleHudMiles() {
+        return this.canChangeHudSize() && this.hudMiles() !== null && !this.native();
+    }
+    toggleHudMiles() {
+        if (this.canToggleHudMiles()) {
+            const on = !this.hudMiles();
+            this._write([[{ cmd: 'hud', hud_miles: on ? '1' : '0' }, { cmd: 'hud-miles', on: on ? 1 : 0 }]]);
+        }
     }
 
     /* CarPlay's Patch button is offered for an original (never patched, or reverted), an
@@ -1826,7 +1874,8 @@ class WazeClusterControl extends EventEmitter {
             this._noteAaAsked(msg);
             this._wake();
             this.emit('change');
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-hide-sport|hud-card|hud-card-size|hud-card-pos|hud-card-crop)-reply$/.test(msg.ev)) {
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-hide-sport|hud-card|hud-card-size|hud-card-pos|hud-card-crop|hud-eta|hud-miles)-reply$/
+            .test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
             }

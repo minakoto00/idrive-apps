@@ -173,6 +173,8 @@
     "Move turn card right": "Посунути підказку повороту праворуч",
     "Move turn card up": "Посунути підказку повороту вгору",
     "Move turn card down": "Посунути підказку повороту вниз",
-    "Reset turn card position": "Скинути положення підказки повороту"
+    "Reset turn card position": "Скинути положення підказки повороту",
+    "Arrival on HUD": "Прибуття на HUD",
+    "Distances in miles": "Відстані в милях"
   }
 }

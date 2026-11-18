@@ -173,6 +173,8 @@
     "Move turn card right": "Dönüş talimatlarını sağa taşı",
     "Move turn card up": "Dönüş talimatlarını yukarı taşı",
     "Move turn card down": "Dönüş talimatlarını aşağı taşı",
-    "Reset turn card position": "Dönüş talimatlarının konumunu sıfırla"
+    "Reset turn card position": "Dönüş talimatlarının konumunu sıfırla",
+    "Arrival on HUD": "HUD'da varış",
+    "Distances in miles": "Mesafeler mil cinsinden"
   }
 }

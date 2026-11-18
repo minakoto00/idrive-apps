@@ -173,6 +173,8 @@
     "Move turn card right": "방향 안내 카드를 오른쪽으로 이동",
     "Move turn card up": "방향 안내 카드를 위로 이동",
     "Move turn card down": "방향 안내 카드를 아래로 이동",
-    "Reset turn card position": "방향 안내 카드 위치 초기화"
+    "Reset turn card position": "방향 안내 카드 위치 초기화",
+    "Arrival on HUD": "HUD에 도착 정보 표시",
+    "Distances in miles": "거리를 마일로 표시"
   }
 }

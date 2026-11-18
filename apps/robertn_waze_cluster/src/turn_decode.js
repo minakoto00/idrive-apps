@@ -298,4 +298,4 @@ function cardOf(reply, lanes) {
     return null;
 }
 
-module.exports = { cardOf, lanesOf, ROAD_MAX, LANES_MAX };
+module.exports = { cardOf, lanesOf, distOf, ROAD_MAX, LANES_MAX };

@@ -271,7 +271,8 @@ async function main() {
         await until('render moved', () => render.received.length === 3);
         assert.deepStrictEqual(render.received, [{ cmd: 'cluster', on: '1' }, { cmd: 'hud', on: '0' },
             { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0', hud_hide_sport: '0',
-            hud_card: '0', hud_card_pct: '100', hud_card_x: '0', hud_card_y: '0', hud_card_crop: '20' }]);
+            hud_card: '0', hud_card_pct: '100', hud_card_x: '0', hud_card_y: '0', hud_card_crop: '20',
+            hud_eta: '0', hud_miles: '0' }]);
         await until('short connection closed', () => render._clients.size === 0);
     });
     render.received.length = 0;
@@ -425,6 +426,15 @@ async function main() {
         assert.deepStrictEqual(renderCommands(Object.assign({}, old, card, { hud_card_crop: 35 }))[2], Object.assign({}, sent, told, { hud_card_crop: '35' }));
         assert.deepStrictEqual(renderCommands(Object.assign({}, old, card))[2], Object.assign({}, sent, told));
         assert.deepStrictEqual(renderCommands(old)[2], sent);
+    });
+    await check('the HUD\'s arrival and its distances\' unit go to the render with a profile\'s settings; a patchd before them: not told', async () => {
+        const old = settings(1, 1, 0, 0, 0, 0);
+        const both = renderCommands(Object.assign({}, old, { hud_eta: 1, hud_miles: 0 }))[2];
+        assert.deepStrictEqual([both.hud_eta, both.hud_miles], ['1', '0']);
+        const miles = renderCommands(Object.assign({}, old, { hud_eta: 0, hud_miles: 1 }))[2];
+        assert.deepStrictEqual([miles.hud_eta, miles.hud_miles], ['0', '1']);
+        const none = renderCommands(old)[2];
+        assert.ok(!('hud_eta' in none) && !('hud_miles' in none), JSON.stringify(none));
     });
     await check('with the page closed and the app\'s background connection up, a profile\'s settings go through it, no connection of their own', async () => {
         const link = new RenderLink({ path: RSOCK, retryMs: 50 });

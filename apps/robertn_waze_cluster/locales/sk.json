@@ -173,6 +173,8 @@
     "Move turn card right": "Posunúť navigačné pokyny vpravo",
     "Move turn card up": "Posunúť navigačné pokyny hore",
     "Move turn card down": "Posunúť navigačné pokyny dole",
-    "Reset turn card position": "Obnoviť polohu navigačných pokynov"
+    "Reset turn card position": "Obnoviť polohu navigačných pokynov",
+    "Arrival on HUD": "Príjazd na HUD",
+    "Distances in miles": "Vzdialenosti v míľach"
   }
 }

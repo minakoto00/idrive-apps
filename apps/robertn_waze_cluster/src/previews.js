@@ -43,6 +43,8 @@ const MAIN = {
     wocHudDown: { image: 'hud-down', text: MOVE },
     wocHudCentre: { image: 'hud-centre', text: 'Move the map back to the middle of the HUD without changing its size.' },
     wocHudCard: { image: 'hud', text: 'Turn card on HUD' },
+    wocHudEta: { image: 'hud', text: 'Arrival on HUD' },
+    wocHudMiles: { image: 'hud', text: 'Distances in miles' },
     wocHudCardSize: { image: 'hud', text: 'Turn card on HUD' },
     wocHudCardCrop: { image: 'hud', text: 'Turn card on HUD' },
     wocHudCardLeft: { image: 'hud', text: 'Move turn card left' },

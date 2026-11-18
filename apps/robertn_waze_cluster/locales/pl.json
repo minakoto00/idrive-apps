@@ -173,6 +173,8 @@
     "Move turn card right": "Przesuń kartę manewrów w prawo",
     "Move turn card up": "Przesuń kartę manewrów w górę",
     "Move turn card down": "Przesuń kartę manewrów w dół",
-    "Reset turn card position": "Przywróć pozycję karty manewrów"
+    "Reset turn card position": "Przywróć pozycję karty manewrów",
+    "Arrival on HUD": "Przyjazd na HUD",
+    "Distances in miles": "Odległości w milach"
   }
 }

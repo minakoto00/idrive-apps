@@ -173,6 +173,8 @@
     "Move turn card right": "تحريك بطاقة الانعطاف لليمين",
     "Move turn card up": "تحريك بطاقة الانعطاف للأعلى",
     "Move turn card down": "تحريك بطاقة الانعطاف للأسفل",
-    "Reset turn card position": "إعادة موضع بطاقة الانعطاف"
+    "Reset turn card position": "إعادة موضع بطاقة الانعطاف",
+    "Arrival on HUD": "الوصول على HUD",
+    "Distances in miles": "المسافات بالأميال"
   }
 }

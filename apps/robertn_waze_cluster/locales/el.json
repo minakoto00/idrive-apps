@@ -173,6 +173,8 @@
     "Move turn card right": "Μετακίνηση οδηγιών στροφής δεξιά",
     "Move turn card up": "Μετακίνηση οδηγιών στροφής πάνω",
     "Move turn card down": "Μετακίνηση οδηγιών στροφής κάτω",
-    "Reset turn card position": "Επαναφορά θέσης οδηγιών στροφής"
+    "Reset turn card position": "Επαναφορά θέσης οδηγιών στροφής",
+    "Arrival on HUD": "Άφιξη στο HUD",
+    "Distances in miles": "Αποστάσεις σε μίλια"
   }
 }

@@ -173,6 +173,8 @@
     "Move turn card right": "Geser kartu belok ke kanan",
     "Move turn card up": "Geser kartu belok ke atas",
     "Move turn card down": "Geser kartu belok ke bawah",
-    "Reset turn card position": "Atur ulang posisi kartu belok"
+    "Reset turn card position": "Atur ulang posisi kartu belok",
+    "Arrival on HUD": "Kedatangan di HUD",
+    "Distances in miles": "Jarak dalam mil"
   }
 }

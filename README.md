@@ -64,6 +64,7 @@ node apps/robertn_waze_cluster/tools/test_control.js
 node apps/robertn_waze_cluster/tools/test_page.js
 node apps/robertn_waze_cluster/tools/test_drive_mode.js
 node apps/robertn_waze_cluster/tools/test_turn_decode.js
+node apps/robertn_waze_cluster/tools/test_eta_decode.js
 node apps/robertn_waze_cluster/tools/test_turn_guide.js
 node apps/robertn_waze_cluster/tools/test_i18n.js
 node release/test/release_test.js
@@ -86,5 +87,5 @@ card's Roboto glyphs and the HUD turn card's Material Symbols icons in
 waze-on-cluster (Apache-2.0,
 [`native/waze-on-cluster/LICENSES/Apache-2.0.txt`](native/waze-on-cluster/LICENSES/Apache-2.0.txt),
 installed with the tool), its Noto Sans glyphs (OFL-1.1), Project Nayuki's QR code generator and
-the guidance decoder ported from idrive7-apps' Redline in
+the guidance decoders ported from idrive7-apps' Redline and ETA Bar in
 robertn_waze_cluster (MIT).

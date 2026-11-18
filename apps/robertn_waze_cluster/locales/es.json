@@ -173,6 +173,8 @@
     "Move turn card right": "Mover indicación de giro a la derecha",
     "Move turn card up": "Mover indicación de giro arriba",
     "Move turn card down": "Mover indicación de giro abajo",
-    "Reset turn card position": "Restablecer posición de la indicación de giro"
+    "Reset turn card position": "Restablecer posición de la indicación de giro",
+    "Arrival on HUD": "Llegada en el HUD",
+    "Distances in miles": "Distancias en millas"
   }
 }

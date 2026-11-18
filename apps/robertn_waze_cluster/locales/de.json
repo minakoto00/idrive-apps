@@ -173,6 +173,8 @@
     "Move turn card right": "Abbiegekarte nach rechts",
     "Move turn card up": "Abbiegekarte nach oben",
     "Move turn card down": "Abbiegekarte nach unten",
-    "Reset turn card position": "Position der Abbiegekarte zurücksetzen"
+    "Reset turn card position": "Position der Abbiegekarte zurücksetzen",
+    "Arrival on HUD": "Ankunft im HUD",
+    "Distances in miles": "Entfernungen in Meilen"
   }
 }

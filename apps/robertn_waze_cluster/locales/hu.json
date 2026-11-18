@@ -173,6 +173,8 @@
     "Move turn card right": "Navigációs kártya mozgatása jobbra",
     "Move turn card up": "Navigációs kártya mozgatása fel",
     "Move turn card down": "Navigációs kártya mozgatása le",
-    "Reset turn card position": "Navigációs kártya pozíciójának visszaállítása"
+    "Reset turn card position": "Navigációs kártya pozíciójának visszaállítása",
+    "Arrival on HUD": "Érkezés a HUD-on",
+    "Distances in miles": "Távolságok mérföldben"
   }
 }

@@ -173,6 +173,8 @@
     "Move turn card right": "Dời thẻ chỉ hướng sang phải",
     "Move turn card up": "Dời thẻ chỉ hướng lên",
     "Move turn card down": "Dời thẻ chỉ hướng xuống",
-    "Reset turn card position": "Đặt lại vị trí thẻ chỉ hướng"
+    "Reset turn card position": "Đặt lại vị trí thẻ chỉ hướng",
+    "Arrival on HUD": "Giờ đến trên HUD",
+    "Distances in miles": "Khoảng cách theo dặm"
   }
 }

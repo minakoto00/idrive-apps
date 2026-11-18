@@ -173,6 +173,8 @@
     "Move turn card right": "הזזת כרטיס הפניות ימינה",
     "Move turn card up": "הזזת כרטיס הפניות למעלה",
     "Move turn card down": "הזזת כרטיס הפניות למטה",
-    "Reset turn card position": "איפוס מיקום כרטיס הפניות"
+    "Reset turn card position": "איפוס מיקום כרטיס הפניות",
+    "Arrival on HUD": "הגעה ב-HUD",
+    "Distances in miles": "מרחקים במיילים"
   }
 }

@@ -175,6 +175,8 @@
     "Move turn card right": "Afslagkaart naar rechts",
     "Move turn card up": "Afslagkaart omhoog",
     "Move turn card down": "Afslagkaart omlaag",
-    "Reset turn card position": "Positie van afslagkaart herstellen"
+    "Reset turn card position": "Positie van afslagkaart herstellen",
+    "Arrival on HUD": "Aankomst in HUD",
+    "Distances in miles": "Afstanden in mijlen"
   }
 }

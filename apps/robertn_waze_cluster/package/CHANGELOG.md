@@ -30,6 +30,21 @@ the lanes below it fit: 60 % to 100 % of its height, 80 % by default. Kept
 for the next start, and per driver profile with Own settings for this
 driver.
 
+Arrival on HUD, a checkbox in HUD (experimental, not yet confirmed on a
+car). Ticked, the trip's arrival is drawn in the lower right corner of the
+HUD map: the time you arrive (24 hour), the time left and the distance
+left. The app reads them from the car's own navigation without changing
+anything there: the phone's route as the car gets it (Apple Maps is seen to
+give it; other apps are not yet confirmed), else BMW's own route. Unticked,
+the default, nothing is read or drawn. What the car gives goes into the
+logs that Save logs collects, at most every 30 s and without where you are
+going.
+
+Distances in miles, a checkbox in HUD. Ticked, the turn card and the
+arrival give their distances in miles, or in feet when they are short;
+unticked, the default, in kilometres and metres. Both are kept for the
+next start, and per driver profile with Own settings for this driver.
+
 ## 0.11.7
 
 - Keep the turn box, head-up display settings and log capture controls in sync across reconnections and driver changes.

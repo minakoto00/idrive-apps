@@ -173,6 +173,8 @@
     "Move turn card right": "進路案内を右へ移動",
     "Move turn card up": "進路案内を上へ移動",
     "Move turn card down": "進路案内を下へ移動",
-    "Reset turn card position": "進路案内の位置をリセット"
+    "Reset turn card position": "進路案内の位置をリセット",
+    "Arrival on HUD": "HUDに到着予定を表示",
+    "Distances in miles": "距離をマイルで表示"
   }
 }

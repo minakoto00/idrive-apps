@@ -16,6 +16,8 @@
     "src/drive_mode.js",
     "src/render_link.js",
     "src/turn_decode.js",
+    "src/units.js",
+    "src/eta_decode.js",
     "src/lane_reader.js",
     "src/turn_guide.js"
   ],

@@ -173,6 +173,8 @@
     "Move turn card right": "Déplacer le guidage à droite",
     "Move turn card up": "Déplacer le guidage vers le haut",
     "Move turn card down": "Déplacer le guidage vers le bas",
-    "Reset turn card position": "Réinitialiser la position du guidage"
+    "Reset turn card position": "Réinitialiser la position du guidage",
+    "Arrival on HUD": "Arrivée sur le HUD",
+    "Distances in miles": "Distances en milles"
   }
 }

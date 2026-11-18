@@ -173,6 +173,8 @@
     "Move turn card right": "Flytt svinganvisning til høyre",
     "Move turn card up": "Flytt svinganvisning opp",
     "Move turn card down": "Flytt svinganvisning ned",
-    "Reset turn card position": "Tilbakestill svinganvisningens plassering"
+    "Reset turn card position": "Tilbakestill svinganvisningens plassering",
+    "Arrival on HUD": "Ankomst i HUD",
+    "Distances in miles": "Avstander i miles"
   }
 }

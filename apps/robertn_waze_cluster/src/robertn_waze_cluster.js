@@ -15,7 +15,7 @@ const { MAIN, LOGS, HINTS } = require('./previews.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { DriveModeSync, driveModeReader } = require('./drive_mode.js');
 const { RenderLink } = require('./render_link.js');
-const { TurnGuideSync, turnReader, HANDOVER_MS } = require('./turn_guide.js');
+const { TurnGuideSync, turnReader, etaReader, HANDOVER_MS } = require('./turn_guide.js');
 
 const logger = logging.getSDKLogger();
 
@@ -56,13 +56,15 @@ const HUD_POS_NAME = 'wocHudPos';
 const HUD_MOVE_NAMES = { left: 'wocHudLeft', right: 'wocHudRight', up: 'wocHudUp', down: 'wocHudDown' };
 const HUD_CENTRE_NAME = 'wocHudCentre';
 const HUD_CARD_NAME = 'wocHudCard';
+const HUD_ETA_NAME = 'wocHudEta';
+const HUD_MILES_NAME = 'wocHudMiles';
 const HUD_CARD_SIZE_NAME = 'wocHudCardSize';
 const HUD_CARD_CROP_NAME = 'wocHudCardCrop';
 const HUD_CARD_POS_NAME = 'wocHudCardPos';
 const HUD_CARD_MOVE_NAMES = { left: 'wocHudCardLeft', right: 'wocHudCardRight', up: 'wocHudCardUp', down: 'wocHudCardDown' };
 const HUD_CARD_RESET_NAME = 'wocHudCardReset';
 /* the HUD turn card's rows, which iDrive 8's page has not */
-const HUD_CARD_NAMES = [HUD_CARD_NAME, HUD_CARD_SIZE_NAME, HUD_CARD_CROP_NAME, HUD_CARD_POS_NAME, HUD_CARD_RESET_NAME,
+const HUD_CARD_NAMES = [HUD_CARD_NAME, HUD_ETA_NAME, HUD_MILES_NAME, HUD_CARD_SIZE_NAME, HUD_CARD_CROP_NAME, HUD_CARD_POS_NAME, HUD_CARD_RESET_NAME,
     ...Object.values(HUD_CARD_MOVE_NAMES)];
 const CAPTURE_NAME = 'wocCapture';
 const CAPTURE_STATUS = 'wocCaptureStatus';
@@ -127,9 +129,9 @@ class WazeClusterApp extends OnlineApp {
         /* the car's driving mode, for Hide HUD map in Sport mode, page shown or not */
         this._drive = new DriveModeSync({ control: this._control, link: this._link, log: logger,
             reader: driveModeReader(someipBuilders, logger), changed: () => this._render() });
-        /* the next turn, for Turn card on HUD, page shown or not */
+        /* the next turn and the trip, for Turn card on HUD and Arrival on HUD, page shown or not */
         this._turns = new TurnGuideSync({ control: this._control, link: this._link, log: logger,
-            reader: turnReader(someipBuilders, logger), changed: () => this._render() });
+            reader: turnReader(someipBuilders, logger), etaReader: etaReader(someipBuilders, logger), changed: () => this._render() });
         this._control.on('change', () => {
             this._drive.follow();
             this._turns.follow();
@@ -174,7 +176,7 @@ class WazeClusterApp extends OnlineApp {
         const pkg = this._packageJson || this.packageJson || {};
         logger.info(`robertn_waze_cluster ${this.getAppId()} v${pkg.version} starting`);
         this._profiles.start();
-        /* iDrive 8's page has no Hide HUD map in Sport mode and no Turn card on HUD */
+        /* iDrive 8's page has no Hide HUD map in Sport mode, no Turn card and no Arrival on HUD */
         if (!this._id8()) {
             this._drive.start();
             this._turns.start();
@@ -302,12 +304,13 @@ class WazeClusterApp extends OnlineApp {
         Object.keys(HUD_MOVE_NAMES).forEach((dir) => this._bind(HUD_MOVE_NAMES[dir], () => this._control.moveHud(dir)));
         this._bind(HUD_CENTRE_NAME, () => this._control.centreHud());
         if (!this._id8()) {
-            this._bind(HUD_CARD_NAME, () => {
-                /* as for the turn box: the render's answer decides the tick */
-                delete this._written[`cell:${HUD_CARD_NAME}:0:eParam_RowSelected`];
-                this._control.toggleHudCard();
+            /* as for the turn box: the render's answer decides the tick */
+            [[HUD_CARD_NAME, () => this._control.toggleHudCard()], [HUD_ETA_NAME, () => this._control.toggleHudEta()],
+                [HUD_MILES_NAME, () => this._control.toggleHudMiles()]].forEach(([name, toggle]) => this._bind(name, () => {
+                delete this._written[`cell:${name}:0:eParam_RowSelected`];
+                toggle();
                 this._render();
-            });
+            }));
             Object.keys(HUD_CARD_MOVE_NAMES).forEach((dir) => this._bind(HUD_CARD_MOVE_NAMES[dir], () => this._control.moveHudCard(dir)));
             this._bind(HUD_CARD_RESET_NAME, () => this._control.resetHudCard());
         }
@@ -764,13 +767,21 @@ class WazeClusterApp extends OnlineApp {
         if (!this._id8()) {
             /* the turn card: greyed too on a head unit that has no guidance list
              * to read; its size and place greyed while it is off */
-            const card = this._turns.available();
+            const card = this._turns.available('turn');
             [[HUD_CARD_MOVE_NAMES.left, t('Move turn card left')], [HUD_CARD_MOVE_NAMES.right, t('Move turn card right')],
                 [HUD_CARD_MOVE_NAMES.up, t('Move turn card up')], [HUD_CARD_MOVE_NAMES.down, t('Move turn card down')],
                 [HUD_CARD_RESET_NAME, t('Reset turn card position')]].forEach(([name, text]) => this._write(name, text));
             this._write(HUD_CARD_NAME, t('Turn card on HUD'));
             this._setSelected(HUD_CARD_NAME, c.hudCard() === true);
             this._setEnabled(HUD_CARD_NAME, c.canToggleHudCard() && card);
+            /* the arrival: greyed too on a head unit that has no trip to read;
+             * the distances' unit whenever the HUD map's settings change */
+            this._write(HUD_ETA_NAME, t('Arrival on HUD'));
+            this._setSelected(HUD_ETA_NAME, c.hudEta() === true);
+            this._setEnabled(HUD_ETA_NAME, c.canToggleHudEta() && this._turns.available('eta'));
+            this._write(HUD_MILES_NAME, t('Distances in miles'));
+            this._setSelected(HUD_MILES_NAME, c.hudMiles() === true);
+            this._setEnabled(HUD_MILES_NAME, c.canToggleHudMiles());
             const adjustCard = c.canChangeHudCard() && card;
             this._writeCell(HUD_CARD_SIZE_NAME, 'TextDescription', c.hudCardSizeText(), 'Text', 0);
             if (c.hudCardSizeStep() !== null) {

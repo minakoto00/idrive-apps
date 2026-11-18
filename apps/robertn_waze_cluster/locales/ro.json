@@ -173,6 +173,8 @@
     "Move turn card right": "Mută indicațiile de virare la dreapta",
     "Move turn card up": "Mută indicațiile de virare în sus",
     "Move turn card down": "Mută indicațiile de virare în jos",
-    "Reset turn card position": "Resetare poziție indicații de virare"
+    "Reset turn card position": "Resetare poziție indicații de virare",
+    "Arrival on HUD": "Sosire pe HUD",
+    "Distances in miles": "Distanțe în mile"
   }
 }

@@ -653,6 +653,59 @@ test('the turn card on the HUD: off by default; a tick goes to the render and pa
     c.close();
 });
 
+test('Arrival on HUD and Distances in miles: off by default; a tick goes to the render and patchd; greyed while the HUD is off and ' +
+    'for a render without them; patchd\'s refusal to save logged', async (render, patch) => {
+    const lines = [];
+    const c = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, pendingPath: PENDING, retryMs: 100,
+        log: { info: (m) => lines.push(m), warn: (m) => lines.push(m) } });
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    render.stream(true);
+    await until('the HUD off', () => c.renderStatus && c.hudOn() === false);
+    assert.deepStrictEqual([c.hudEta(), c.canToggleHudEta(), c.hudMiles(), c.canToggleHudMiles()], [false, false, false, false],
+        'off, greyed while the HUD is off');
+    c.toggleHudEta();
+    c.toggleHudMiles();
+    render.hud = 1; patch.map.hud = 1;
+    render.announce(render.state, render.reason);
+    await until('the HUD on', () => c.canToggleHudEta() && c.canToggleHudMiles());
+    assert.strictEqual(render.received.filter((m) => m.hud_eta !== undefined || m.hud_miles !== undefined).length, 0, 'nothing sent while greyed');
+    assert.strictEqual(patch.received.filter((m) => /^hud-(eta|miles)$/.test(m.cmd)).length, 0);
+
+    c.toggleHudEta();
+    await until('the arrival on', () => c.hudEta() === true && render.hudEta === 1 && patch.map.hud_eta === 1);
+    c.toggleHudMiles();
+    await until('in miles', () => c.hudMiles() === true && render.hudMiles === 1 && patch.map.hud_miles === 1);
+    c.toggleHudEta();
+    c.toggleHudMiles();
+    await until('both off again', () => c.hudEta() === false && c.hudMiles() === false && patch.map.hud_eta === 0 && patch.map.hud_miles === 0);
+    assert.deepStrictEqual(render.received.filter((m) => m.hud_eta !== undefined || m.hud_miles !== undefined),
+        [{ cmd: 'hud', hud_eta: '1' }, { cmd: 'hud', hud_miles: '1' }, { cmd: 'hud', hud_eta: '0' }, { cmd: 'hud', hud_miles: '0' }]);
+    assert.deepStrictEqual(patch.received.filter((m) => /^hud-(eta|miles)$/.test(m.cmd)),
+        [{ cmd: 'hud-eta', on: 1 }, { cmd: 'hud-miles', on: 1 }, { cmd: 'hud-eta', on: 0 }, { cmd: 'hud-miles', on: 0 }]);
+
+    /* patchd's answer to each: a refusal says so in the log */
+    patch._broadcast({ ev: 'hud-eta-reply', ok: false, reason: 'read-only file system' });
+    patch._broadcast({ ev: 'hud-miles-reply', ok: false, reason: 'no space' });
+    patch._broadcast({ ev: 'hud-miles-reply', ok: true });
+    await until('logged', () => lines.filter((l) => /^patchd did not save the setting: /.test(l)).length === 2);
+    assert.deepStrictEqual(lines.filter((l) => /^patchd did not save/.test(l)),
+        ['patchd did not save the setting: read-only file system', 'patchd did not save the setting: no space']);
+
+    /* each greyed on its own for a render without it */
+    render.hudEta = null;
+    render.announce(render.state, render.reason);
+    await until('a render without the arrival', () => c.hudEta() === null && !c.canToggleHudEta() && c.canToggleHudMiles());
+    render.hudMiles = null;
+    render.announce(render.state, render.reason);
+    await until('a render without the unit', () => c.hudMiles() === null && !c.canToggleHudMiles());
+    c.toggleHudEta();
+    c.toggleHudMiles();
+    await sleep(50);
+    assert.strictEqual(render.received.filter((m) => m.hud_eta !== undefined || m.hud_miles !== undefined).length, 4, 'nothing sent to it');
+    c.close();
+});
+
 test('an asked HUD size the render does not show: the render\'s own after a moment, at once on a render reconnect; ' +
     'the same step taken again', async (render, patch) => {
     render.hud = 1; patch.map.hud = 1;

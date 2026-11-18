@@ -173,6 +173,8 @@
     "Move turn card right": "Premakni navodila za zavoj desno",
     "Move turn card up": "Premakni navodila za zavoj gor",
     "Move turn card down": "Premakni navodila za zavoj dol",
-    "Reset turn card position": "Ponastavi položaj navodil za zavoj"
+    "Reset turn card position": "Ponastavi položaj navodil za zavoj",
+    "Arrival on HUD": "Prihod na HUD",
+    "Distances in miles": "Razdalje v miljah"
   }
 }

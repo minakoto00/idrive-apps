@@ -203,6 +203,11 @@ let guidanceCalls = 0;
 const guidanceReply = () => ({ GuidanceEventListError: 'NO_ERROR', viewContent: [{ eventsInView: !turnDirection ? [] : [{ intersection: {
     uid: '2', formattedDistance: { distance: '200', unit: 'METER', rawDistance: 1 }, description: { elements: [{ text: 'Example Street' }] },
     direction: turnDirection, detailedGeometry: 'UNDEFINED' } }] }] });
+/* the phone's route as ProjectedModeGuiding's waypoints give it (null: none), its end due at 17:42 */
+let tripWaypoints = null;
+const DEST = { delayTime: 0, delayStatus: 'GREEN', travelTime: 1380,
+    estimatedArrivalTime: { date: { invalid: false }, time: { invalid: false, hour: 17, minute: 42, seconds: 0 } },
+    formattedDistance: { distance: '14.2', unit: 'KM', rawDistance: 14200 }, isCheckeredFlag: true };
 const someipBuilders = {
     buildTypedProxy: (iface, instance) => Promise.resolve(iface === 'de.bmw.infotainment.personalization.SessionManager' ? {
         init: () => Promise.resolve(),
@@ -223,6 +228,10 @@ const someipBuilders = {
         init: () => Promise.resolve(),
         waitUntilAvailable: () => Promise.resolve(),
         currentLaneGuiding: { getValue: () => Promise.resolve({ rows: [] }) }
+    } : iface === 'de.bmw.infotainment.navigation.projectedmodeguiding.ProjectedModeGuiding' ? {
+        init: () => Promise.resolve(),
+        waitUntilAvailable: () => Promise.resolve(),
+        waypoints: { getValue: () => Promise.resolve(tripWaypoints) }
     } : {
         init: () => Promise.resolve(),
         waitUntilAvailable: () => Promise.resolve(),
@@ -263,7 +272,8 @@ function checkBindings() {
         .map((c) => c.desc.name).sort();
     assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocCapture', 'wocCpSameView', 'wocDisable', 'wocEnable',
         'wocGuide'].concat(HMI === 'ID8' ? [] : ['wocHudCard', 'wocHudCardDown', 'wocHudCardLeft', 'wocHudCardReset', 'wocHudCardRight', 'wocHudCardUp'],
-        ['wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight'], HMI === 'ID8' ? [] : ['wocHudSport'], ['wocHudUp', 'wocLogs', 'wocLogsSave', 'wocProfile',
+        ['wocHudCentre', 'wocHudDown'], HMI === 'ID8' ? [] : ['wocHudEta'], ['wocHudKeep', 'wocHudLeft'], HMI === 'ID8' ? [] : ['wocHudMiles'],
+        ['wocHudRight'], HMI === 'ID8' ? [] : ['wocHudSport'], ['wocHudUp', 'wocLogs', 'wocLogsSave', 'wocProfile',
         'wocRestart', 'wocTurnCardShow']),
         'bound buttons and checkboxes');
 }
@@ -281,7 +291,7 @@ async function main() {
         'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardSize Size: —', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs',
         'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSport Hide HUD map in Sport mode', 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
-        'wocHudCard Turn card on HUD', 'wocHudCardSize Turn card size: \u2014', 'wocHudCardCrop Map height with turn card: \u2014',
+        'wocHudCard Turn card on HUD', 'wocHudEta Arrival on HUD', 'wocHudMiles Distances in miles', 'wocHudCardSize Turn card size: \u2014', 'wocHudCardCrop Map height with turn card: \u2014',
         'wocHudCardPos Turn card position: \u2014',
         'wocHudCardLeft Move turn card left', 'wocHudCardRight Move turn card right', 'wocHudCardUp Move turn card up',
         'wocHudCardDown Move turn card down', 'wocHudCardReset Reset turn card position',
@@ -305,7 +315,7 @@ async function main() {
         .find((id) => components[id].name === n)].properties.Focusable.value]), Array(4).fill(['0', 0]), 'the section headers take no focus');
     assert.strictEqual(main.find(([, , name]) => focus[name] === '3')[2], 'wocShowOn', 'the first row the controller stops on: Show on');
     assert.deepStrictEqual([widgets.wocGuide, widgets.wocProfile], Array(2).fill('LT_CheckBox_2Row_1TextDyn'));
-    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocHudSport, widgets.wocHudCard, widgets.wocCpSameView], Array(5).fill('LT_CheckBox_3Row_1TextDyn'),
+    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocHudSport, widgets.wocHudCard, widgets.wocHudEta, widgets.wocHudMiles, widgets.wocCpSameView], Array(7).fill('LT_CheckBox_3Row_1TextDyn'),
         'room for long translations and pending changes');
     // A native value list can hide the state's preview unless it names the pane itself.
     for (const id of ['62', '40', '74', '95']) {
@@ -713,10 +723,10 @@ async function main() {
         /* ---- where the map shows, and the HUD ---- */
         const showOn = byName.wocShowOn;
         const size = byName.wocHudSize;
-        const hudRows = () => ['wocHudKeep', 'wocHudSport', 'wocHudSize', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocHudDown', 'wocHudCard'].map((n) => byName[n].enabled);
+        const hudRows = () => ['wocHudKeep', 'wocHudSport', 'wocHudSize', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocHudDown', 'wocHudCard', 'wocHudEta', 'wocHudMiles'].map((n) => byName[n].enabled);
         const own = byName.wocProfile;
         const sync = OnlineApp.instance._profiles;
-        const mapWrites = () => patch.received.filter((m) => ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'hud-hide-sport', 'hud-card', 'hud-card-size', 'hud-card-pos', 'hud-card-crop'].includes(m.cmd));
+        const mapWrites = () => patch.received.filter((m) => ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'hud-hide-sport', 'hud-card', 'hud-card-size', 'hud-card-pos', 'hud-card-crop', 'hud-eta', 'hud-miles'].includes(m.cmd));
 
         const profileLine = byName.wocProfileStatus;
         /* no driver with own settings: the shared settings are the only
@@ -913,6 +923,42 @@ async function main() {
         await sleep(150);
         assert.deepStrictEqual([guidanceCalls, render.turns], [asked, []], 'off again: not asked, nothing told');
         turnDirection = null;
+        /* Arrival on HUD and Distances in miles: unticked by default; Arrival on HUD ticked, the trip BMW's guidance reports
+         * is told to the render through the page's connection, in miles once Distances in miles is ticked; patchd saves both */
+        const etaBox = byName.wocHudEta, milesBox = byName.wocHudMiles;
+        await until('both off by default', () => etaBox.enabled === true && etaBox.selected === false && etaBox.text === 'Arrival on HUD' &&
+            milesBox.enabled === true && milesBox.selected === false && milesBox.text === 'Distances in miles');
+        tripWaypoints = [DEST];
+        await sleep(150);
+        assert.deepStrictEqual(render.etas, [], 'the arrival off: nothing told');
+        const etaConnections = render.connections;
+        await sleep(450);
+        etaBox.press();
+        await until('ticked', () => render.hudEta === 1 && etaBox.selected === true);
+        await until('saved', () => patch.received.some((m) => m.cmd === 'hud-eta' && m.on === 1) && patch.map.hud_eta === 1);
+        await until('the trip told to the render', () => render.eta !== null);
+        assert.deepStrictEqual(render.eta, { cmd: 'eta', arrival: '17:42', left: '23', left_unit: 'min', dist: '14.2', dist_unit: 'km', traffic: 'green' });
+        await sleep(450);
+        milesBox.press();
+        await until('in miles', () => render.hudMiles === 1 && milesBox.selected === true && patch.map.hud_miles === 1);
+        await until('the trip in miles', () => render.eta && render.eta.dist === '8.8' && render.eta.dist_unit === 'mi');
+        assert.strictEqual(render.connections, etaConnections, 'through the page\'s connection');
+        render.hudEta = null;   /* a render before them */
+        render.hudMiles = null;
+        render.announce(render.state, render.reason);
+        await until('a render without them: greyed, unticked', () => etaBox.enabled === false && etaBox.selected === false &&
+            milesBox.enabled === false && milesBox.selected === false);
+        render.hudEta = 1;
+        render.hudMiles = 1;
+        render.announce(render.state, render.reason);
+        await until('ticked again', () => etaBox.enabled === true && etaBox.selected === true && milesBox.enabled === true && milesBox.selected === true);
+        await sleep(450);
+        etaBox.press();
+        await sleep(450);
+        milesBox.press();
+        await until('both unticked and saved', () => render.hudEta === 0 && render.hudMiles === 0 && etaBox.selected === false &&
+            milesBox.selected === false && patch.map.hud_eta === 0 && patch.map.hud_miles === 0);
+        tripWaypoints = null;
         render.received.length = 0;
         await sleep(450);
         showOn.pick(2);
@@ -984,6 +1030,7 @@ async function main() {
             'Hide HUD map in Sport mode hides it in a Sport mode and says so, greyed with the HUD off and for a render without it; ' +
             'Turn card on HUD tells the render the next turn BMW\'s guidance lists, asked only while it is ticked, its size and place ' +
             'changed by its slider and buttons, all greyed with the HUD off, its size and place also while it is unticked; ' +
+            'Arrival on HUD tells the render the trip, Distances in miles puts it in miles, both greyed with the HUD off and for a render without them; ' +
             'Disabled after errors greys them');
 
         /* ---- own settings per driver profile ---- */
@@ -1247,7 +1294,7 @@ async function main() {
         Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
         ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocProfile', 'wocHudSize',
-            'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocHudSport', 'wocHudCard', 'wocHudCardSize', 'wocHudCardCrop', 'wocHudCardLeft', 'wocHudCardReset', 'wocCpColours', 'wocCpSameView']
+            'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocHudSport', 'wocHudCard', 'wocHudEta', 'wocHudMiles', 'wocHudCardSize', 'wocHudCardCrop', 'wocHudCardLeft', 'wocHudCardReset', 'wocCpColours', 'wocCpSameView']
             .forEach((n) => assert.deepStrictEqual([...byName[n].enabledSeen].sort(), [false, true], `${n} greyed and enabled in place`));
         const valueRow = /^[A-Z][A-Za-z ]+: [A-Z0-9\u2014]/;
         ['wocStatus', 'wocAaStatus', 'wocAaZoom', 'wocMap', 'wocHud', 'wocHudSize', 'wocHudPos', 'wocHudCardSize', 'wocHudCardCrop', 'wocHudCardPos',

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 minakoto
 /**
- * turn_guide - the next turn of the route, for the HUD's turn card. Runs
- * from the app's start, page shown or not.
+ * turn_guide - the next turn of the route and the trip's arrival, for the
+ * HUD's turn card and arrival. Runs from the app's start, page shown or not.
  *
  * The reader asks BMW's navigation, read-only, what it lists as the next
  * manoeuvre: GuidanceEventList's queryContent (the turns CarPlay and
@@ -19,33 +19,50 @@
  * ProjectedModeGuiding's lanes are read for the notes only, so a turn's
  * read never waits for them.
  *
- * The reader keeps notes for the drive log (takeNotes()): each new lanes
- * value of both sources, failed lane reads, and each change of the card's
- * arrow or lanes, never the street. The sync logs them and tells them to the
- * render, {"cmd":"note","text":...}, which keeps them in its own log, the
- * one Save logs collects.
+ * The trip's reader reads the end of the phone's route,
+ * ProjectedModeGuiding's waypoints, and when that holds no trip the end of
+ * BMW's own route, Guidance's finalDestinationInfo, as the lanes are read;
+ * eta_decode.js (ported from idrive7-apps' ETA Bar) words the arrival. A
+ * trip read the same for STALE_MS (90 s) is told as none, as no route is,
+ * and told again once its value changes: turning the car off does not
+ * always end the route, the values just stop (ETA Bar found it on a car). A
+ * head unit with neither field has no arrival, for good.
  *
- * TurnGuideSync tells the render the turn, {"cmd":"turn",...}, only while
- * the setting is in use (the map on the HUD and Turn card on HUD ticked)
- * and the HUD map shows: every POLL_MS it reads, tells a new turn at once
- * and one that lasts again every RESEND_MS, since the render draws a turn
- * for 5 s only, so the card never shows a turn this no longer reads; no
- * turn is told once, then read every IDLE_MS. Failed reads tell nothing
- * and are spaced out. It goes through the page's own render connection
- * while the page is open (it owns the render's control socket), else
- * through the app's background connection (render_link.js), opened while
- * the setting may be in use and closed before the page opens
+ * The readers keep notes for the drive log (takeNotes()): each new lanes
+ * value of both sources, failed lane reads, and each change of the card's
+ * arrow or lanes, never the street; the trip's values at most every
+ * TRIP_NOTE_MS (the render logs 30 notes a minute), without where the
+ * destination is. The sync logs them and tells them to the render,
+ * {"cmd":"note","text":...}, which keeps them in its own log, the one Save
+ * logs collects.
+ *
+ * TurnGuideSync feeds both parts (PARTS): the turn, {"cmd":"turn",...},
+ * while Turn card on HUD is in use, and the arrival, {"cmd":"eta",...},
+ * while Arrival on HUD is: the map on the HUD and the part's box ticked,
+ * each on its own, and the HUD map showing. Every POLL_MS it reads each
+ * part in use, tells a new value at once and one that lasts again every
+ * RESEND_MS, since the render draws each for 5 s only, so the HUD never
+ * shows what this no longer reads; none is told once, then read every
+ * IDLE_MS. The distances go in the unit Distances in miles picks
+ * (units.js), the car's own words on a render without it. Failed reads
+ * tell nothing and are spaced out. It goes through the page's own render
+ * connection while the page is open (it owns the render's control socket),
+ * else through the app's background connection (render_link.js), opened
+ * while a part may be in use and closed before the page opens
  * (pageOpening()). The socket changes hands with a pause, HANDOVER_MS: a
  * connection made in the same moment as the other's close can reach the
- * render first and be turned away as a second owner. Not in use, nothing is read or told and no connection
- * kept until the page's status says otherwise or recheck() (another driver
- * profile's settings may be in effect).
+ * render first and be turned away as a second owner. With neither in use,
+ * nothing is read or told and no connection kept until the page's status
+ * says otherwise or recheck() (another driver profile's settings may be in
+ * effect).
  */
 'use strict';
 
 const { within } = require('./profile_sync.js');
 const { cardOf } = require('./turn_decode.js');
-const { laneSource, LANES_WAIT_MS, NOTE_VALUE_MAX } = require('./lane_reader.js');
+const { etaOf } = require('./eta_decode.js');
+const { toSystem } = require('./units.js');
+const { fieldSource, LANES_WAIT_MS, NOTE_VALUE_MAX } = require('./lane_reader.js');
 
 const EVENTS_IFACE = 'de.bmw.infotainment.navigation.guiding.GuidanceEventList';
 const LANES_IFACE = 'de.bmw.infotainment.navigation.guiding.Guidance';
@@ -53,6 +70,8 @@ const PHONE_LANES_IFACE = 'de.bmw.infotainment.navigation.projectedmodeguiding.P
 const INSTANCE = 'Main_Instance';
 const METHOD = 'queryContent';
 const LANES_FIELD = 'currentLaneGuiding';
+const WAYPOINTS_FIELD = 'waypoints';
+const FINAL_FIELD = 'finalDestinationInfo';
 
 /* a turn is read this often while there is one, and told again this often */
 const POLL_MS = 1000;
@@ -68,6 +87,11 @@ const FAIL_LONG_WAIT_MS = 30000;
 const LANES_HOLD_MS = 3000;
 /* notes not yet taken are kept up to this many, the oldest dropped */
 const NOTES_MAX = 50;
+/* a trip's value changes every second: a note of it at most this often */
+const TRIP_NOTE_MS = 30000;
+/* a trip read the same this long is gone: a car turned off does not always
+ * end the route, its values just stop (ETA Bar, on a car, Nov 12) */
+const STALE_MS = 90000;
 /* the pause between one connection to the render closing and the other being made */
 const HANDOVER_MS = 300;
 /* after pageOpening() the background connection waits this long for the page to open */
@@ -143,6 +167,21 @@ function lazyProxy(someipBuilders, iface, usable, missing, o) {
     };
 }
 
+/* The notes for the drive log: note(text) keeps one, takeNotes() -> the
+ * ones since the last call. */
+function noteBox() {
+    let notes = [];
+    const note = (text) => {
+        notes = notes.concat([text]).slice(-NOTES_MAX);
+    };
+    const takeNotes = () => {
+        const taken = notes;
+        notes = [];
+        return taken;
+    };
+    return { note, takeNotes };
+}
+
 /* The card as one note: its arrow, a roundabout's exit and angle, the
  * distance and the lanes, never the street. */
 function cardNote(card, held) {
@@ -164,18 +203,15 @@ function turnReader(someipBuilders, log, options) {
     const readMs = o.readMs || READ_MS;
     const holdMs = o.lanesHoldMs || LANES_HOLD_MS;
     const setup = { retryMs: o.retryMs, retryMaxMs: o.retryMaxMs, setupMs: readMs * 4 };
-    let notes = [];
-    const note = (text) => {
-        notes = notes.concat([text]).slice(-NOTES_MAX);
-    };
+    const { note, takeNotes } = noteBox();
     const events = lazyProxy(someipBuilders, EVENTS_IFACE, (p) => !!callOf(p),
         (why) => log.warn(`turn card: ${why}; no turn card on this head unit`), setup);
     const lanesUsable = (p) => !!p && !!p[LANES_FIELD] && typeof p[LANES_FIELD].getValue === 'function';
     const laneOptions = { readMs, lanesWaitMs: o.lanesWaitMs };
     let guidanceProxy = null;
     let phoneProxy = null;
-    const guidance = laneSource('guidance', LANES_FIELD, () => guidanceProxy(), note, laneOptions);
-    const phone = laneSource('phone', LANES_FIELD, () => phoneProxy(), note, laneOptions);
+    const guidance = fieldSource('lanes guidance', LANES_FIELD, () => guidanceProxy(), note, laneOptions);
+    const phone = fieldSource('lanes phone', LANES_FIELD, () => phoneProxy(), note, laneOptions);
     guidanceProxy = lazyProxy(someipBuilders, LANES_IFACE, lanesUsable, (why) => {
         log.info(`turn card: no lanes (${why}); turns are shown without them`);
         guidance.missing(why);
@@ -233,49 +269,124 @@ function turnReader(someipBuilders, log, options) {
             return { card };
         });
     });
-    const takeNotes = () => {
-        const taken = notes;
-        notes = [];
-        return taken;
-    };
     return { read, takeNotes };
 }
 
+/* Keys of a trip's value that say where the destination is: left out of the notes. */
+const PLACE = /position|coord|latitude|longitude|address|street|city|place|location|description|^text$|^name$/i;
+const ENUM_NAME = /^[A-Z][A-Z0-9_]*$/;
+
+/* A value without its places, for the notes: such a key dropped unless
+ * its value is an enum's name. */
+function placeless(v) {
+    if (Array.isArray(v)) {
+        return v.map(placeless);
+    }
+    if (!v || typeof v !== 'object') {
+        return v;
+    }
+    const out = {};
+    Object.keys(v).filter((k) => !PLACE.test(k) || (typeof v[k] === 'string' && ENUM_NAME.test(v[k])))
+        .forEach((k) => { out[k] = placeless(v[k]); });
+    return out;
+}
+
+/* A reader of the trip: read() -> Promise<{ trip } | { none: true }>, trip
+ * { waypoints, finalDestinationInfo } as read (etaOf's values), BMW's
+ * finalDestinationInfo read only when the phone's waypoints hold no trip;
+ * none only with neither field on the head unit, for good; rejected when
+ * the read that decides fails. takeNotes() -> the notes since the last
+ * call. options: readMs, retryMs, retryMaxMs, lanesWaitMs, noteEveryMs. */
+function etaReader(someipBuilders, log, options) {
+    const o = options || {};
+    const readMs = o.readMs || READ_MS;
+    const setup = { retryMs: o.retryMs, retryMaxMs: o.retryMaxMs, setupMs: readMs * 4 };
+    const { note, takeNotes } = noteBox();
+    const fieldOptions = { readMs, lanesWaitMs: o.lanesWaitMs, noteEveryMs: o.noteEveryMs || TRIP_NOTE_MS, shown: placeless };
+    const has = (field) => (p) => !!p && !!p[field] && typeof p[field].getValue === 'function';
+    let phoneProxy = null;
+    let guidanceProxy = null;
+    const waypoints = fieldSource('waypoints', WAYPOINTS_FIELD, () => phoneProxy(), note, fieldOptions);
+    const final = fieldSource('final destination', FINAL_FIELD, () => guidanceProxy(), note, fieldOptions);
+    phoneProxy = lazyProxy(someipBuilders, PHONE_LANES_IFACE, has(WAYPOINTS_FIELD), (why) => waypoints.missing(why), setup);
+    guidanceProxy = lazyProxy(someipBuilders, LANES_IFACE, has(FINAL_FIELD), (why) => final.missing(why), setup);
+    let gone = false;
+    const read = () => waypoints.read().then((w) => {
+        if (!w.ok && !w.none) {
+            throw new Error(`${WAYPOINTS_FIELD} not read`);
+        }
+        if (w.ok && etaOf({ waypoints: w.value }, 0, null)) {
+            return { trip: { waypoints: w.value } };
+        }
+        return final.read().then((f) => {
+            if (w.none && f.none) {
+                if (!gone) {
+                    gone = true;
+                    log.warn(`arrival: no ${WAYPOINTS_FIELD} and no ${FINAL_FIELD}; no arrival on this head unit`);
+                }
+                return { none: true };
+            }
+            if (!f.ok && !f.none) {
+                throw new Error(`${FINAL_FIELD} not read`);
+            }
+            return { trip: { waypoints: w.value, finalDestinationInfo: f.value } };
+        });
+    });
+    return { read, takeNotes };
+}
+
+/* Distances in miles as the render says it: true, false, or null on a render without it. */
+const milesOf = (status) => (status.hud_miles === 1 ? true : status.hud_miles === 0 ? false : null);
+
+/* What the sync feeds, by name: the setting in the render's status that
+ * turns it on, its command, the key of its reader's answer, how the log
+ * names it and what it tells, the command's fields for none,
+ * word(value, miles) -> the command's fields, null for none, and stales:
+ * a value read the same for STALE_MS is none. */
+const PARTS = {
+    turn: { flag: 'hud_card', cmd: 'turn', key: 'card', label: 'turn card', thing: 'turn', empty: { arrow: '' },
+        word: (card, miles) => card && Object.assign({}, card, { dist: toSystem(card.dist, miles) }) },
+    eta: { flag: 'hud_eta', cmd: 'eta', key: 'trip', label: 'arrival', thing: 'trip', stales: true,
+        empty: { arrival: '', left: '', left_unit: '', dist: '', dist_unit: '', traffic: '' },
+        word: (trip, miles) => etaOf(trip, Date.now(), miles) }
+};
+
 class TurnGuideSync {
     /* options: control (the page's WazeClusterControl), link (the app's
-     * RenderLink), log, reader (a turnReader), changed (called when
-     * available() changes), pollMs, idleMs, resendMs, failWaitMs,
-     * failLongWaitMs, handoverMs. */
+     * RenderLink), log, reader (a turnReader), etaReader (an etaReader),
+     * changed (called when available() changes), pollMs, idleMs,
+     * resendMs, staleMs, failWaitMs, failLongWaitMs, handoverMs. */
     constructor(options) {
         const o = options || {};
         this._control = o.control || null;
         this._link = o.link;
         this._log = o.log || { info() {}, warn() {} };
-        this._reader = o.reader;
         this._changed = o.changed || function () {};
         this._pollMs = o.pollMs || POLL_MS;
         this._idleMs = o.idleMs || IDLE_MS;
         this._resendMs = o.resendMs || RESEND_MS;
+        this._staleMs = o.staleMs || STALE_MS;
         this._failWaitMs = o.failWaitMs || FAIL_WAIT_MS;
         this._failLongWaitMs = o.failLongWaitMs || FAIL_LONG_WAIT_MS;
         this._handoverMs = o.handoverMs || HANDOVER_MS;
         this._holdUntil = 0;       /* no background connection before this */
         this._pageWas = false;     /* the page was open at the last look */
-        this._inUse = undefined;   /* the setting in use, as last seen; undefined: not known */
-        this._none = false;        /* the head unit has no guidance list */
-        this._sent = null;         /* what was last told, and through which connection */
-        this._sentAt = 0;
-        this._readAt = 0;          /* no read before this */
-        this._fails = 0;
-        this._reading = false;
-        this._telling = false;     /* a turn is being told, for the log */
+        this._inUse = undefined;   /* a part in use, as last seen; undefined: not known */
+        /* each part with a reader: none (the head unit has nothing to read
+         * for it), on (its setting, as last seen), what was last told and
+         * through which connection, no read before readAt, the value last
+         * read and since when it is the same */
+        const readers = { turn: o.reader, eta: o.etaReader };
+        this._parts = Object.keys(PARTS).filter((name) => readers[name]).map((name) => Object.assign({ name, reader: readers[name],
+            none: false, on: undefined, sent: null, sentAt: 0, readAt: 0, fails: 0, reading: false, telling: false, seen: null, seenAt: 0 },
+            PARTS[name]));
         this._timer = null;
         this._stopped = true;
         this._onStatus = () => this.follow();
     }
 
     start() {
-        if (this._stopped && this._reader && this._link) {
+        if (this._stopped && this._parts.length && this._link) {
             this._stopped = false;
             this._link.on('status', this._onStatus);
             this._tick();
@@ -292,14 +403,16 @@ class TurnGuideSync {
         }
     }
 
-    /* False once the head unit is known to have no guidance list to read:
-     * the setting then does nothing. */
-    available() {
-        return !this._none;
+    /* False once the head unit is known to have nothing to read for the
+     * part ('turn', 'eta'), or without its reader: its setting then does
+     * nothing. */
+    available(name) {
+        const p = this._parts.find((q) => q.name === name);
+        return !!p && !p.none;
     }
 
     /* The settings may have changed where the page's status does not show
-     * it: whether the setting is in use is looked at again. */
+     * it: whether a part is in use is looked at again. */
     recheck() {
         this._inUse = undefined;
         this.follow();
@@ -313,12 +426,14 @@ class TurnGuideSync {
         if (this._link) {
             this._link.close();
         }
-        this._sent = null;
+        this._parts.forEach((p) => {
+            p.sent = null;
+        });
         this._holdUntil = Date.now() + PAGE_WAIT_MS;
         return was;
     }
 
-    /* The connections and whether the setting is in use, looked at now (the
+    /* The connections and whether a part is in use, looked at now (the
      * page's status or the background connection's changed); the reads keep
      * their own pace. */
     follow() {
@@ -332,12 +447,14 @@ class TurnGuideSync {
         return !!c && typeof c.isOpen === 'function' && c.isOpen();
     }
 
-    /* The connection to tell a turn through, { send, name }, or null: none
-     * with a status yet, or the setting is not in use. Opens and closes the
-     * background connection as due. */
+    /* The connection to tell through, { send, name, miles, using }, using
+     * the parts in use with the HUD map showing, or null: none with a
+     * status yet, or no part in use. Opens and closes the background
+     * connection as due. */
     _channel() {
         const c = this._control;
         const page = this._pageOpen();
+        const live = this._parts.filter((p) => !p.none);
         let status = null;
         let send = null;
         if (this._pageWas && !page) {
@@ -350,7 +467,7 @@ class TurnGuideSync {
                 status = c.renderStatus;
                 send = (m) => c.render.send(m);
             }
-        } else if (this._none || this._inUse === false || Date.now() < this._holdUntil) {
+        } else if (!live.length || this._inUse === false || Date.now() < this._holdUntil) {
             this._link.close();
         } else {
             this._link.open();
@@ -362,101 +479,121 @@ class TurnGuideSync {
         if (!status) {
             return null;
         }
-        const inUse = status.hud === 1 && status.hud_card === 1;
+        const on = (p) => status.hud === 1 && status[p.flag] === 1;
+        const inUse = live.some(on);
         if (inUse !== this._inUse) {
             this._inUse = inUse;
-            this._sent = null;
             if (!inUse && !page) {
                 this._link.close();
             }
         }
-        if (!inUse || this._none || status.hud_state !== 'showing') {
-            this._said(false);
-            return null;
-        }
-        return { send, name: page ? 'page' : 'link' };
+        live.filter((p) => on(p) !== p.on).forEach((p) => {
+            p.on = on(p);
+            p.sent = null;
+        });
+        const using = status.hud_state === 'showing' ? live.filter(on) : [];
+        this._parts.filter((p) => using.indexOf(p) < 0).forEach((p) => this._said(p, false));
+        return using.length ? { send, name: page ? 'page' : 'link', miles: milesOf(status), using } : null;
     }
 
-    _said(telling) {
-        if (telling !== this._telling) {
-            this._telling = telling;
-            this._log.info(`turn card: ${telling ? 'turns are told to the render' : 'no turns told (the card off, or the HUD map not showing)'}`);
+    _said(p, telling) {
+        if (telling !== p.telling) {
+            p.telling = telling;
+            this._log.info(`${p.label}: ${telling ? `${p.thing}s are told to the render`
+                : `no ${p.thing}s told (the setting off, or the HUD map not showing)`}`);
         }
     }
 
-    _tell(channel, card) {
-        const msg = card ? Object.assign({ cmd: 'turn' }, card) : { cmd: 'turn', arrow: '' };
+    _tell(channel, p, fields) {
+        const msg = Object.assign({ cmd: p.cmd }, fields || p.empty);
         const key = `${channel.name}:${JSON.stringify(msg)}`;
         const now = Date.now();
-        if (key === this._sent && (!card || now - this._sentAt < this._resendMs)) {
+        if (key === p.sent && (!fields || now - p.sentAt < this._resendMs)) {
             return;
         }
         channel.send(msg);
-        this._sent = key;
-        this._sentAt = now;
-        this._said(true);
+        p.sent = key;
+        p.sentAt = now;
+        this._said(p, true);
     }
 
-    /* The reader's notes: to the app's log, and to the render's log through
-     * channel when there is one (the render's own rate limit applies). */
-    _notes(channel) {
-        const notes = typeof this._reader.takeNotes === 'function' ? this._reader.takeNotes() : [];
+    /* The part's reader's notes: to the app's log, and to the render's log
+     * through channel when there is one (the render's own rate limit
+     * applies). */
+    _notes(channel, p) {
+        const notes = typeof p.reader.takeNotes === 'function' ? p.reader.takeNotes() : [];
         for (const text of notes) {
-            this._log.info(`turn card: ${text}`);
+            this._log.info(`${p.label}: ${text}`);
             if (channel) {
                 channel.send({ cmd: 'note', text });
             }
         }
     }
 
-    _failed(err) {
-        this._fails++;
-        const wait = this._fails >= 5 ? this._failLongWaitMs : this._fails >= 2 ? this._failWaitMs : 0;
-        this._readAt = Date.now() + wait;
-        if (this._fails === 1 || this._fails === 2 || this._fails === 5) {
-            this._log.info(`turn card: no turn read (${err && err.message})${wait ? `; read again in ${Math.round(wait / 1000)} s` : ''}`);
+    _failed(p, err) {
+        p.fails++;
+        const wait = p.fails >= 5 ? this._failLongWaitMs : p.fails >= 2 ? this._failWaitMs : 0;
+        p.readAt = Date.now() + wait;
+        if (p.fails === 1 || p.fails === 2 || p.fails === 5) {
+            this._log.info(`${p.label}: no ${p.thing} read (${err && err.message})${wait ? `; read again in ${Math.round(wait / 1000)} s` : ''}`);
         }
     }
 
-    _read(channel) {
-        this._reading = true;
-        return Promise.resolve().then(() => this._reader.read()).then((r) => {
-            this._fails = 0;
+    /* True when the part stales and its value has been read the same for staleMs. */
+    _stale(p, value) {
+        if (!p.stales) {
+            return false;
+        }
+        const seen = JSON.stringify(value);
+        if (seen !== p.seen) {
+            p.seen = seen;
+            p.seenAt = Date.now();
+        }
+        return Date.now() - p.seenAt >= this._staleMs;
+    }
+
+    _read(channel, p) {
+        p.reading = true;
+        return Promise.resolve().then(() => p.reader.read()).then((r) => {
+            p.fails = 0;
             if (r && r.none) {
-                this._none = true;
-                this._link.close();
+                p.none = true;
+                if (this._parts.every((q) => q.none)) {
+                    this._link.close();
+                }
                 this._changed();
                 return;
             }
-            const card = r ? r.card : null;
-            this._readAt = Date.now() + (card ? 0 : this._idleMs - this._pollMs);
             /* the connection as it is now: the page may have opened meanwhile */
             const now = this._stopped ? null : this._channel();
-            this._notes(now);
-            if (now && now.name === channel.name) {
-                this._tell(now, card);
+            const value = r ? r[p.key] : null;
+            const fields = this._stale(p, value) ? null : p.word(value, (now || channel).miles);
+            p.readAt = Date.now() + (fields ? 0 : this._idleMs - this._pollMs);
+            this._notes(now, p);
+            if (now && now.name === channel.name && now.using.indexOf(p) >= 0) {
+                this._tell(now, p, fields);
             }
         }, (e) => {
-            this._notes(this._stopped ? null : this._channel());
-            this._failed(e);
+            this._notes(this._stopped ? null : this._channel(), p);
+            this._failed(p, e);
         }).then(() => {
-            this._reading = false;
+            p.reading = false;
         });
     }
 
+    /* Each part in use that is due is read, each at its own pace: a slow
+     * read of one never holds the other back. */
     _tick() {
         if (this._stopped) {
             return;
         }
         const channel = this._channel();
-        const due = channel && !this._reading && Date.now() >= this._readAt;
-        Promise.resolve(due ? this._read(channel) : undefined).then(() => {
-            if (!this._stopped) {
-                this._timer = setTimeout(() => this._tick(), this._pollMs);
-            }
-        });
+        if (channel) {
+            channel.using.filter((p) => !p.reading && Date.now() >= p.readAt).forEach((p) => this._read(channel, p));
+        }
+        this._timer = setTimeout(() => this._tick(), this._pollMs);
     }
 }
 
-module.exports = { TurnGuideSync, turnReader, eventQuery, EVENTS_IFACE, LANES_IFACE, PHONE_LANES_IFACE, INSTANCE, METHOD, LANES_FIELD,
-    POLL_MS, RESEND_MS, IDLE_MS, HANDOVER_MS, LANES_WAIT_MS, LANES_HOLD_MS, NOTE_VALUE_MAX };
+module.exports = { TurnGuideSync, turnReader, etaReader, eventQuery, EVENTS_IFACE, LANES_IFACE, PHONE_LANES_IFACE, INSTANCE, METHOD,
+    LANES_FIELD, WAYPOINTS_FIELD, FINAL_FIELD, POLL_MS, RESEND_MS, IDLE_MS, HANDOVER_MS, LANES_WAIT_MS, LANES_HOLD_MS, NOTE_VALUE_MAX };

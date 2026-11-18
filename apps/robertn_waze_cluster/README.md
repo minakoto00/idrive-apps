@@ -146,6 +146,17 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   Google Maps is reported to, Waze does not. Experimental: not yet
   confirmed on a car. Unticked (the default), nothing is drawn. You can
   change it only while **Show on** has the HUD.
+- **Arrival on HUD:** ticked, the trip's arrival is drawn in the lower right
+  corner of the HUD map: the time you arrive (24 hour), the time left and
+  the distance left. The app reads them from your phone's route as the car
+  gets it, else from BMW's own route. Apple Maps is seen to give the car
+  its route; other navigation apps are not yet confirmed. Experimental: not
+  yet confirmed on a car. Unticked (the default), nothing is read or drawn.
+  You can change it only while **Show on** has the HUD.
+- **Distances in miles:** ticked, the turn card and the arrival give their
+  distances in miles, or in feet when they are short. Unticked (the
+  default), they are in kilometres and metres. You can change it only
+  while **Show on** has the HUD.
 - **Turn card size**, **Move turn card left / right / up / down** and
   **Reset turn card position:** how large the card is and where it sits.
   Use them to keep it clear of the map and of the car's own speed display.
@@ -203,6 +214,7 @@ want first, then restart once.
 | `Cluster map: Error` or `Unavailable` | [Report it](#logs-and-reporting-a-problem). |
 | `HUD map: Hidden in Sport mode` | **Hide HUD map in Sport mode** is ticked and the car is in a Sport driving mode. Leave the Sport mode, or untick it. |
 | The turn card is ticked and shows nothing | It shows only while the HUD map shows and your navigation app is guiding. Waze gives the car no turns. A street name with letters outside the Latin alphabet is left out; the arrow and the distance still show. |
+| The arrival is ticked and shows nothing | It shows only while the HUD map shows and the car has the trip from your navigation app or from BMW's navigation. Apple Maps is seen to give it. With another app, [save the logs](#logs-and-reporting-a-problem) after a drive: they hold what the car got. |
 | `HUD map: Disabled after errors` | Update **Cluster renderer** in the Store. The cluster map keeps working. |
 | CarPlay audio cuts out and `CarPlay Wi-Fi: 2.4 GHz` | On your iPhone, turn Wi-Fi off and on. |
 
@@ -309,7 +321,8 @@ WOC_PAGE_HMI=ID8 node tools/test_page.js   # the same with iDrive 8's page
 node tools/test_profiles.js          # the driver profiles against fake sockets and SessionManager
 node tools/test_drive_mode.js        # the driving mode against a fake FES and the fake render
 node tools/test_turn_decode.js       # BMW's guidance replies as the turn card's fields
-node tools/test_turn_guide.js        # the next turn against a fake guidance list and the fake render
+node tools/test_eta_decode.js        # BMW's trip values as the arrival's fields; distances in miles or metric
+node tools/test_turn_guide.js        # the next turn and the trip against fake guidance and the fake render
 node tools/test_i18n.js              # every language: its words, placeholders, RHMI text files
 node tools/build.js                  # robertn_waze_cluster@<version>.src.tgz
 node tools/build.js --sdk <donor>    # also robertn_waze_cluster@<version>.tgz
@@ -334,7 +347,10 @@ Enter starts or stops a fake CarPlay stream.
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
 | `src/drive_mode.js` | the car's driving mode, for Hide HUD map in Sport mode |
-| `src/turn_guide.js`, `src/turn_decode.js` | the next turn of the route, for Turn card on HUD; the decoder ported from idrive7-apps' Redline (MIT, notice in the file) |
+| `src/turn_guide.js`, `src/lane_reader.js` | the next turn of the route and the trip, for Turn card on HUD and Arrival on HUD |
+| `src/turn_decode.js` | the turn card's fields; the decoder ported from idrive7-apps' Redline (MIT, notice in the file) |
+| `src/eta_decode.js` | the arrival's fields; the decoder ported from idrive7-apps' ETA Bar (MIT, notice in the file) |
+| `src/units.js` | a distance in miles or metric, for Distances in miles |
 | `src/render_link.js` | the app's connection to the map service while the page is closed |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |
 | `src/previews.js` | illustrations and captions for settings, choices and Logs |

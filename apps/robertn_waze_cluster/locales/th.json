@@ -173,6 +173,8 @@
     "Move turn card right": "เลื่อนการ์ดบอกทางเลี้ยวไปทางขวา",
     "Move turn card up": "เลื่อนการ์ดบอกทางเลี้ยวขึ้น",
     "Move turn card down": "เลื่อนการ์ดบอกทางเลี้ยวลง",
-    "Reset turn card position": "รีเซ็ตตำแหน่งการ์ดบอกทางเลี้ยว"
+    "Reset turn card position": "รีเซ็ตตำแหน่งการ์ดบอกทางเลี้ยว",
+    "Arrival on HUD": "เวลาถึงบน HUD",
+    "Distances in miles": "ระยะทางเป็นไมล์"
   }
 }

@@ -173,6 +173,8 @@
     "Move turn card right": "Mover indicação de viragem para a direita",
     "Move turn card up": "Mover indicação de viragem para cima",
     "Move turn card down": "Mover indicação de viragem para baixo",
-    "Reset turn card position": "Repor posição da indicação de viragem"
+    "Reset turn card position": "Repor posição da indicação de viragem",
+    "Arrival on HUD": "Chegada no HUD",
+    "Distances in miles": "Distâncias em milhas"
   }
 }

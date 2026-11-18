@@ -175,6 +175,8 @@
     "Move turn card right": "转向卡片右移",
     "Move turn card up": "转向卡片上移",
     "Move turn card down": "转向卡片下移",
-    "Reset turn card position": "重置转向卡片位置"
+    "Reset turn card position": "重置转向卡片位置",
+    "Arrival on HUD": "HUD 到达时间",
+    "Distances in miles": "距离以英里显示"
   }
 }

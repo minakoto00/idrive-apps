@@ -21,8 +21,11 @@
  * `hudCard` null, as a tool before it) and hud_card_crop (none with
  * `hudCardCrop` null, as a tool before it), the offset held inside +-cardMaxX
  * when that is set; turn -> `turn`, the turn as last told (null: none), and
- * `turns`, every one told. With `single` set a second connection is told
- * "busy" and closed, as the render does.
+ * `turns`, every one told. hud's hud_eta and hud_miles -> the status with
+ * them (none with `hudEta` or `hudMiles` null, as a tool before them); eta
+ * -> `eta`, the trip as last told (null: none), and `etas`, every one told.
+ * With `single` set a second connection is told "busy" and closed, as the
+ * render does.
  *
  * FakePatch speaks the patch daemon protocol: on connect the log backlog and
  * the current state; apply -> busy, then patched with the asked panel;
@@ -181,6 +184,11 @@ class FakeRender extends LineServer {
         this.hudCardCrop = 20;
         this.turn = null;
         this.turns = [];
+        /* the HUD's arrival and the distances in miles (null: a tool without them), and the trips as told */
+        this.hudEta = 0;
+        this.hudMiles = 0;
+        this.eta = null;
+        this.etas = [];
         /* one owner: a second connection is told busy and closed */
         this.single = false;
         this._showTimer = null;
@@ -229,6 +237,8 @@ class FakeRender extends LineServer {
                 Object.assign(s, { hud_card: this.hudCard, hud_card_pct: this.hudCardPct, hud_card_x: this.hudCardX, hud_card_y: this.hudCardY });
                 if (this.hudCardCrop !== null) s.hud_card_crop = this.hudCardCrop;
             }
+            if (this.hudEta !== null) s.hud_eta = this.hudEta;
+            if (this.hudMiles !== null) s.hud_miles = this.hudMiles;
         }
         /* turnCard null: a tool without the turn card */
         if (this.turnCard !== null && this.turnCard !== undefined) s.turn_card = this.carplayCard ? 'off' : this.turnCard;
@@ -314,11 +324,17 @@ class FakeRender extends LineServer {
                 if (msg.hud_card_y !== undefined) this.hudCardY = Number(msg.hud_card_y);
                 if (msg.hud_card_crop !== undefined && this.hudCardCrop !== null) this.hudCardCrop = Number(msg.hud_card_crop);
             }
+            if (msg.hud_eta !== undefined && this.hudEta !== null) this.hudEta = Number(msg.hud_eta);
+            if (msg.hud_miles !== undefined && this.hudMiles !== null) this.hudMiles = Number(msg.hud_miles);
             if (!this.statusDelayMs) this._broadcast(this._status());
         }
         if (msg.cmd === 'turn' && typeof msg.arrow === 'string') {
             this.turn = msg.arrow ? msg : null;
             this.turns.push(msg);
+        }
+        if (msg.cmd === 'eta' && typeof msg.arrival === 'string') {
+            this.eta = msg.arrival || msg.left || msg.dist ? msg : null;
+            this.etas.push(msg);
         }
         if (msg.cmd === 'drive' && (msg.sport === '0' || msg.sport === '1')) {
             this.sport = Number(msg.sport);
@@ -352,7 +368,7 @@ class FakePatch extends LineServer {
         this.aaRefuse = null;      /* a Zoom or card change refused with this reason */
         this.releaseAa = null;
         this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0, hud_hide_sport: 0,
-            hud_card: 0, hud_card_pct: 100, hud_card_x: 0, hud_card_y: 0, hud_card_crop: 20 };
+            hud_card: 0, hud_card_pct: 100, hud_card_x: 0, hud_card_y: 0, hud_card_crop: 20, hud_eta: 0, hud_miles: 0 };
         this.shared = null;
         this.own = {};
         this.active = null;
@@ -509,7 +525,8 @@ class FakePatch extends LineServer {
         }
         const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
             'hud-keep-shown': ['hud_keep_shown'], 'hud-hide-sport': ['hud_hide_sport'], 'hud-card': ['hud_card'],
-            'hud-card-size': ['hud_card_pct'], 'hud-card-pos': ['hud_card_x', 'hud_card_y'], 'hud-card-crop': ['hud_card_crop'] };
+            'hud-card-size': ['hud_card_pct'], 'hud-card-pos': ['hud_card_x', 'hud_card_y'], 'hud-card-crop': ['hud_card_crop'],
+            'hud-eta': ['hud_eta'], 'hud-miles': ['hud_miles'] };
         if (MAP[msg.cmd]) {
             if (!('profile' in msg) ? this._ownSettings() : this.current === undefined || msg.profile !== this.current ||
                     (msg.own === 1) !== !!(msg.profile && this.own[msg.profile])) {

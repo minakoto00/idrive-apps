@@ -173,6 +173,8 @@
     "Move turn card right": "Siirrä kääntymisohjetta oikealle",
     "Move turn card up": "Siirrä kääntymisohjetta ylös",
     "Move turn card down": "Siirrä kääntymisohjetta alas",
-    "Reset turn card position": "Palauta kääntymisohjeen sijainti"
+    "Reset turn card position": "Palauta kääntymisohjeen sijainti",
+    "Arrival on HUD": "Saapuminen HUD-näytössä",
+    "Distances in miles": "Etäisyydet maileina"
   }
 }
