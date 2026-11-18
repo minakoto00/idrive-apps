@@ -86,7 +86,11 @@
  * as the map area is. No part, no scaling on the head unit and no turn card
  * for it on the cluster; the HUD's layer, which scales, scales the layout's
  * part for the HUD (HudPart, layout_state.h hud_part) to the size it is
- * shown at, so it looks as it does with woc/map. */
+ * shown at, so it looks as it does with woc/map.
+ *
+ * The HUD's feed also draws the turn card (card_layers.h) beside its map:
+ * the card's settings (set_hud_card) and the turn the app tells (set_turn); not
+ * while hosted, where the map is on the host's scene. */
 #ifndef WOC_MAP_FEED_H
 #define WOC_MAP_FEED_H
 
@@ -97,6 +101,7 @@
 #include <vector>
 
 #include "atlas_scale.h"
+#include "card_layers.h"
 #include "cluster_render/client.h"
 #include "freeze_watch.h"
 #include "map_rect.h"
@@ -154,6 +159,8 @@ struct FeedConfig {
      * and height are multiples of 4; else as pan_blocks decides, with one
      * log line */
     bool always_packed = false;
+    /* On the HUD: the turn card beside the map (hud_card.h). */
+    CardConfig hud_card;
 };
 
 /* The status the app shows (its render socket's "status" event), with
@@ -181,6 +188,10 @@ struct FeedStatus {
     int hud_room_x = -1, hud_room_y = -1;     /* how far it can move from there each way; -1: not known */
     bool hud_keep_shown = false;   /* the HUD map kept shown over the stock HMI's pop-ups */
     bool hud_hide_sport = false;   /* the HUD map hidden while the car is in a Sport mode (MapFeeds) */
+    bool hud_card = false;         /* the turn card on the HUD (MapFeeds) */
+    unsigned hud_card_pct = kCardDefaultPct;   /* its size */
+    int hud_card_x = 0, hud_card_y = 0;        /* and where it is moved to from its place by the map */
+    unsigned hud_card_crop = 0;                /* % of the HUD map's height cut while it is on */
 };
 
 /* Whether a status is worth a log line: its state, reason or target differs
@@ -249,6 +260,12 @@ public:
     /* The HUD map kept shown over the stock HMI's pop-ups or not
      * (FeedConfig::hud_keep_shown), at once. */
     void set_hud_keep_shown(bool keep);
+    /* The turn card's settings (FeedConfig::card), at once, on the HUD. */
+    void set_hud_card(const CardConfig &c);
+    /* The turn the card draws; an empty one: none. */
+    void set_turn(const Turn &t) { hud_card_.set_turn(t); }
+    int card_offset_x() const { return hud_card_.dx(); }
+    int card_offset_y() const { return hud_card_.dy(); }
     /* A layer to take frames: made, and not reported disabled by
      * cluster-render. */
     bool takes_frames() const { return layer_ && !disabled(); }
@@ -368,6 +385,10 @@ private:
     /* The card's layer made, moved, shown, hidden or dropped to match the
      * card set and the map's layer. */
     void sync_card();
+    /* The turn card told where the HUD's map layer is, or that there is none. */
+    void sync_hud_card();
+    /* The frame's rows cut at the top and the bottom for the turn card, or 0. */
+    uint32_t crop_rows() const;
 
     FeedConfig cfg_;
     uint32_t tex_w_, tex_h_;   /* the texture's size: frames of another are a layout's */
@@ -378,6 +399,7 @@ private:
     MapRect shown_part() const;
     bool hud_scales(uint32_t sw, uint32_t sh) const;
     cr::Client client_;
+    CardLayers hud_card_{&client_};
     cr::Host host_;   /* the feed's target's host, from the renderer's events */
     bool host_unusable_ = false;
     bool remake_ = false;          /* the renderer refused the hosted layer: make it again, unhosted */

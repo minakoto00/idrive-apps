@@ -48,6 +48,7 @@ const char *const kNotTaken = "the cluster renderer does not take it";
 MapFeed::MapFeed(const FeedConfig &cfg)
     : cfg_(cfg), tex_w_(cfg.video.w), tex_h_(cfg.video.h), client_("waze-on-cluster", cfg.socket), placed_x_(cfg.hud_offset_x), placed_y_(cfg.hud_offset_y)
 {
+    hud_card_.set_config(cfg.hud_card);
     client_.on_ready = [this] {
         connected_ = true;
         /* The layer is made again on this connection, so only a refusal on it
@@ -111,6 +112,10 @@ MapFeed::MapFeed(const FeedConfig &cfg)
             card_refused_ = true;
             return;
         }
+        if (hud_card_.owns(ref)) {   /* the card's, not the map's */
+            hud_card_.refused(op + " refused: " + reason);
+            return;
+        }
         log_error("render: %s refused: %s", op.c_str(), reason.c_str());
         if (op == "layer") {
             refused_ = reason;
@@ -134,6 +139,7 @@ void MapFeed::make_layer()
     if (!target_size(client_.targets, cfg_.target, &tw, &th)) {
         refused_ = "the cluster renderer has no target " + cfg_.target;
         log_error("render: %s", refused_.c_str());
+        sync_hud_card();
         return;
     }
     made_w_ = tw;
@@ -144,8 +150,10 @@ void MapFeed::make_layer()
     layer_reason_.clear();
     holder_.clear();
     /* Hidden by its host: no layer anywhere, nothing sent. */
-    if (hosted() && !host_.shown)
+    if (hosted() && !host_.shown) {
+        sync_hud_card();
         return;
+    }
     /* The map area: all of the map slot's scene, the centred 1088x480 of a
      * whole-panel one, a fitted centre on the HUD. */
     crk::QuadRect q = quad(tw, th);
@@ -203,7 +211,7 @@ void MapFeed::make_layer()
         /* a layout's part for the HUD: at most its size */
         const MapRect src = shown_part();
         uint32_t dw = sw, dh = sh;
-        if (dw > src.w || dh > src.h) {
+        if (dw > src.w || dh > src.h - 2 * crop_rows()) {
             dw = src.w & ~3u;
             dh = (uint32_t)((uint64_t)dw * sh / sw) & ~3u;
         }
@@ -219,11 +227,13 @@ void MapFeed::make_layer()
         shape_.h = cfg_.video.h;
         shape_.dw = dw;
         shape_.dh = dh;
-        if (src.w != cfg_.video.w || src.h != cfg_.video.h) {
+        /* the turn card's cut (crop_rows): the shown part's rows between */
+        const uint32_t cut = crop_rows();
+        if (cut || src.w != cfg_.video.w || src.h != cfg_.video.h) {
             shape_.crop_x = src.x;
-            shape_.crop_y = src.y;
+            shape_.crop_y = src.y + cut;
             shape_.crop_w = src.w;
-            shape_.crop_h = src.h;
+            shape_.crop_h = src.h - 2 * cut;
         }
         shape_.level_bits = cfg_.scaled_level_bits;
         shape_.radius = cfg_.hud_round_corners ? (dh / 12 > 6 ? dh / 12 : 6) : 0;
@@ -272,6 +282,45 @@ void MapFeed::make_layer()
                          : "",
              vo.always_packed ? ", every update packed (always_packed)" : "");
     sync_card();
+    sync_hud_card();
+}
+
+void MapFeed::sync_hud_card()
+{
+    if (cfg_.target != "hud" || !layer_ || !made_w_ || hosted()) {
+        hud_card_.follow(0, 0, CardRect(), false, true);
+        return;
+    }
+    CardRect map;
+    map.x = lo_.x;
+    map.y = lo_.y;
+    map.w = lo_.w;
+    map.h = lo_.h;
+    hud_card_.follow(made_w_, made_h_, map, lo_.visible, lo_.yield);
+}
+
+void MapFeed::set_hud_card(const CardConfig &c)
+{
+    const uint32_t was = crop_rows();
+    cfg_.hud_card = c;
+    hud_card_.set_config(c);
+    uint32_t tw, th;
+    if (crop_rows() == was || cfg_.target != "hud" || !layer_ || !target_size(client_.targets, "hud", &tw, &th))
+        return;
+    /* the map's height changes with it: a new layer at the new size */
+    log_info("render: HUD map %u%% shorter for the turn card", c.on ? c.crop : 0);
+    remake_layer();
+}
+
+/* The frame's rows cut at the top, and as many at the bottom, while the
+ * HUD's turn card is on: only on the HUD and when the frame is scaled
+ * here, which takes them out (the KOMBI would squash a whole frame into a
+ * shorter rect instead). */
+uint32_t MapFeed::crop_rows() const
+{
+    if (cfg_.target != "hud" || hosted() || !cfg_.hud_card.on || !cfg_.scale_down || !cfg_.video.h)
+        return 0;
+    return card_crop_rows(shown_part().h, cfg_.hud_card.crop);
 }
 
 void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, int x, int y,
@@ -472,6 +521,8 @@ void MapFeed::remake_layer()
     }
     if (client_.connected())
         make_layer();
+    else
+        sync_hud_card();
 }
 
 /* The HUD's quad of sw x sh (multiples of 4) takes the frame scaled: the
@@ -514,6 +565,13 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
         }
         q = crk::QuadRect{(uint32_t)((tw - w) / 2), (uint32_t)((th - h) / 2), (uint32_t)w, (uint32_t)h};
     }
+    /* shorter while the turn card is on: as many of its rows as the frame's cut, around the same centre */
+    const uint32_t cut = crop_rows();
+    if (cut) {
+        const uint32_t h = (uint32_t)(((uint64_t)q.h * (src.h - 2 * cut) + src.h / 2) / src.h);
+        q.y += (q.h - h) / 2;
+        q.h = h;
+    }
     const long x = (long)q.x + cfg_.hud_offset_x, y = (long)q.y + cfg_.hud_offset_y;
     const long xmax = (long)tw - (long)q.w, ymax = (long)th - (long)q.h;
     const uint32_t cx = q.x, cy = q.y;
@@ -541,6 +599,7 @@ void MapFeed::set_hud_offset(int dx, int dy)
     lo_.y = (int)q.y;
     client_.set(layer_, lo_);
     log_info("render: HUD map moved to %u,%u (offset %+d,%+d)", q.x, q.y, placed_x_, placed_y_);
+    sync_hud_card();
 }
 
 void MapFeed::set_hud_keep_shown(bool keep)
@@ -551,6 +610,7 @@ void MapFeed::set_hud_keep_shown(bool keep)
         lo_.yield = yield;
         client_.set(layer_, lo_);
         log_info("render: HUD map %s", keep ? "kept shown over BMW's pop-ups" : "gives way to BMW's pop-ups");
+        sync_hud_card();
     }
 }
 
@@ -866,6 +926,7 @@ void MapFeed::show_when_sent()
     lo_.visible = true;
     client_.set(layer_, lo_);
     sync_card();
+    sync_hud_card();
 }
 
 void MapFeed::set_stream(bool live, bool frozen, Picture picture)
@@ -895,6 +956,7 @@ void MapFeed::set_stream(bool live, bool frozen, Picture picture)
         lo_.visible = false;
         client_.set(layer_, lo_);
         sync_card();
+        sync_hud_card();
     }
 }
 

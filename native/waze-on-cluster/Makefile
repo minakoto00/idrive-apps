@@ -8,7 +8,7 @@
 #                             navigation's route box and arrival time it shows, the cluster's navigation
 #                             view that keeps the box empty, the map's saved settings,
 #                             the opt-in settings, aapd's input relay payloads, the map feed
-#                             against the shared renderer, the kit's tests, patcher,
+#                             against the shared renderer, the HUD turn card's layout, pictures and icons, the kit's tests, patcher,
 #                             the aapd locator on every build in AAPD_BIN and
 #                             AAPD_BINS, the Android Auto layouts' locator (CINEMO_AA_LIB), patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
 #                             Wi-Fi band, capture, boot-recovery, journal keeper, logs
@@ -62,6 +62,7 @@ WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.c
           src/guide_setting.cpp src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_pack.cpp src/turn_card_setting.cpp \
           src/route_box.cpp src/guidance_hook.cpp src/guidance_link.cpp \
           src/keys.cpp src/map_state.cpp src/opt_in.cpp \
+          src/card_layers.cpp src/card_draw.cpp src/hud_card_font.cpp src/card_icons.cpp src/card_raster.cpp src/card_pick.cpp \
           src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
           src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp src/keyframe_ask.cpp src/layout_state.cpp src/picture_share.cpp \
           $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
@@ -81,7 +82,8 @@ CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/h
 		$(BUILD)/host/arrival_test \
 		$(BUILD)/host/decoder_test \
 		$(BUILD)/host/map_state_test $(BUILD)/host/opt_in_test $(BUILD)/host/atlas_scale_test $(BUILD)/host/sps_info_test \
-		$(BUILD)/host/picture_pace_test $(BUILD)/host/aa_relays_test $(BUILD)/host/keys_test
+		$(BUILD)/host/picture_pace_test $(BUILD)/host/aa_relays_test $(BUILD)/host/keys_test \
+		$(BUILD)/host/hud_card_test $(BUILD)/host/card_draw_test $(BUILD)/host/card_pick_test $(BUILD)/host/app_note_test
 # The control socket and the shared pictures (accept4) and the producer (pipe2) are Linux's: built and run on Linux only
 # (make test-x86).
 LINUX_TESTS = $(if $(filter Linux,$(shell uname -s)),$(BUILD)/host/refused_test $(BUILD)/host/video_producer_test $(BUILD)/host/picture_share_test)
@@ -236,7 +238,9 @@ CR_CORE = $(filter-out $(addprefix $(CR)/src/,main.cpp settings.cpp graph_ramses
 # Each of its sources compiles once, with its header dependencies.
 OBJ      = $(BUILD)/host/obj
 HOST_FLAGS = $(filter-out -g,$(CXXFLAGS)) -Isrc -Iabi/include -I$(KIT) -I$(CR)/include -I$(CR) -I$(CR)/src -isystem $(CR)/dcsm/third_party/vsomeip/interface
-MF_SRC   = test/map_feed_test.cpp src/map_feed.cpp src/map_feeds.cpp src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_pack.cpp src/atlas_scale.cpp src/freeze_watch.cpp $(filter-out $(CR)/client/protocol.cpp,$(CR_CORE)) $(CR_SRC) \
+# The HUD turn card's pictures, with its baked lettering.
+HUD_CARD_SRC = src/card_draw.cpp src/hud_card_font.cpp src/card_icons.cpp src/card_raster.cpp src/card_pick.cpp
+MF_SRC   = test/map_feed_test.cpp src/map_feed.cpp src/map_feeds.cpp src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_pack.cpp src/card_layers.cpp $(HUD_CARD_SRC) src/atlas_scale.cpp src/freeze_watch.cpp $(filter-out $(CR)/client/protocol.cpp,$(CR_CORE)) $(CR_SRC) \
            $(CR)/src/log.cpp
 
 # objects of sources in this tree under <dir>/, of the shared renderer's under <dir>/cr/
@@ -266,7 +270,7 @@ $(BUILD)/host/$(1)_test: $(call objs,$(2),$(OBJ))
 	$$(CXX) $$(CXXFLAGS) -o $$@ $$^ -lpthread $(3)
 endef
 
-HEADERS_ONLY = source_crop map_rect keyframe_wait picture_pace packet_queue cluster_nav_view arrival aa_relays
+HEADERS_ONLY = source_crop map_rect keyframe_wait picture_pace packet_queue cluster_nav_view arrival aa_relays hud_card app_note
 $(foreach t,$(HEADERS_ONLY),$(eval $(call host_test,$t,test/$(t)_test.cpp)))
 ONE_SOURCE = layout_state nal_reader sps_info freeze_watch alt_screen keyframe_ask route_box
 $(foreach t,$(ONE_SOURCE),$(eval $(call host_test,$t,test/$(t)_test.cpp src/$(t).cpp)))
@@ -283,6 +287,8 @@ $(eval $(call host_test,refused,test/refused_test.cpp src/refused.cpp src/contro
 $(eval $(call host_test,picture_share,test/picture_share_test.cpp src/picture_share.cpp $(CR)/src/log.cpp))
 $(eval $(call host_test,guide_setting,test/guide_setting_test.cpp src/guide_setting.cpp $(CR)/src/log.cpp))
 $(eval $(call host_test,turn_card,test/turn_card_test.cpp $(CARD_SRC) src/turn_card_setting.cpp $(CR)/src/log.cpp))
+$(eval $(call host_test,card_draw,test/card_draw_test.cpp $(HUD_CARD_SRC)))
+$(eval $(call host_test,card_pick,test/card_pick_test.cpp src/card_pick.cpp src/card_icons.cpp))
 $(eval $(call host_test,guidance_hook,test/guidance_hook_test.cpp src/guidance_hook.cpp src/route_box.cpp))
 $(eval $(call host_test,atlas_scale,test/atlas_scale_test.cpp src/atlas_scale.cpp $(KIT)/yuv_atlas.cpp))
 

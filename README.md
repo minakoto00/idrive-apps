@@ -80,7 +80,8 @@ otherwise. What apps compile in or copy from cluster-render, its `include/`,
 MPL-2.0 ([`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt)). Third-party files
 keep their own licenses: the RAMSES and vsomeip interfaces in cluster-render
 (MPL-2.0), the Intel Media SDK headers in waze-on-cluster (MIT), the turn
-card's Roboto glyphs in waze-on-cluster (Apache-2.0,
+card's Roboto glyphs and the HUD turn card's Material Symbols icons in
+waze-on-cluster (Apache-2.0,
 [`native/waze-on-cluster/LICENSES/Apache-2.0.txt`](native/waze-on-cluster/LICENSES/Apache-2.0.txt),
-installed with the tool), Project Nayuki's QR code generator in
+installed with the tool), its Noto Sans glyphs (OFL-1.1), Project Nayuki's QR code generator in
 robertn_waze_cluster (MIT).

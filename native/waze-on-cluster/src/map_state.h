@@ -3,11 +3,12 @@
 /* Where the map shows and the HUD map's size, place, whether it stays
  * shown over BMW's pop-ups and whether it is hidden in a Sport mode, as the
  * app chose them: cluster, hud, hud_width_pct, hud_offset_x, hud_offset_y,
- * hud_keep_shown and hud_hide_sport, which
- * patchd saves in map_state_file (key = value lines). Each valid value
- * replaces the configuration's; one out of range, another key or a line
- * that does not read is left out with a warning, as is a file that cannot
- * be read. */
+ * hud_keep_shown and hud_hide_sport, and the HUD's turn card, on or off,
+ * its size, its place and how much shorter the map is while it is on:
+ * hud_card, hud_card_pct, hud_card_x, hud_card_y and hud_card_crop, which
+ * patchd saves in map_state_file (key = value lines). Each valid value replaces the configuration's; one out of
+ * range, another key or a line that does not read is left out with a
+ * warning, as is a file that cannot be read. */
 #ifndef WOC_MAP_STATE_H
 #define WOC_MAP_STATE_H
 
@@ -18,7 +19,7 @@
 namespace woc {
 
 /* The keys map_state_file holds. */
-extern const char *const kMapStateKeys[7];
+extern const char *const kMapStateKeys[12];
 
 void load_map_state(cld::Config *cfg, const std::string &path);
 

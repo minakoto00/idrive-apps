@@ -11,15 +11,27 @@
  *                  {"cmd":"hud","hud_hide_sport":"0"|"1"}  hidden while the car is in a Sport mode, or not
  *                  {"cmd":"drive","sport":"0"|"1"}  the car is in a Sport mode, or not; a Sport mode
  *                                   counts for 90 s (MapFeeds::kSportHoldMs) unless said again
+ *                  {"cmd":"hud","hud_card":"0"|"1","hud_card_pct":"50".."150",
+ *                   "hud_card_x":"-800".."800","hud_card_y":...}  the HUD's turn card on or off,
+ *                                   its size and where it is, from its place by the map (hud_card.h)
+ *                  {"cmd":"hud","hud_card_crop":"0".."40"}  the HUD map that much shorter while
+ *                                   the card is on, cut at its top and bottom (hud_card.h)
+ *                  {"cmd":"turn","arrow":"right","exit":"","angle":"","side":"","dist":"450 m",
+ *                   "road":"Example Street","lanes":"s*,s+r*,r"}  the next turn for the card
+ *                                   (hud_card.h); an empty arrow: none; a turn counts for
+ *                                   5 s (MapFeeds::kTurnHoldMs) unless told again
  *                  {"cmd":"guide","hide":0|1}  BMW's turn box hidden or not (guide_setting.h)
  *                  {"cmd":"turn_card_size","pct":75..150}  steps of 5; status turn_card_size_pct
  *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}  the turn card (turn_card_setting.h)
  *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...,"if_idle":1}  what the card shows
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees; "if_idle": only while
  *                  the navigation does not guide, card_choice.h); kind "none": nothing
+ *                  {"cmd":"note","text":...}  a line for this tool's log, "app: <text>": one line,
+ *                                   at most 400 bytes, 30 a minute (app_note.h)
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"sport"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_max_pct":...,"hud_x":...,"hud_y":...,"hud_room_x":...,"hud_room_y":...,"hud_keep_shown":0|1,"hud_hide_sport":0|1,
+ *                   "hud_card":0|1,"hud_card_pct":...,"hud_card_x":...,"hud_card_y":...,"hud_card_crop":...,
  *                   "turn_card":"off"|"bottom"|"top","carplay_card":0|1}
  *                  carplay_card only when the phone's full layout is available; 1 turns the overlay off;
  *                  hud_max_pct, the widest HUD map size, once the cluster renderer has said which HUD it is;
