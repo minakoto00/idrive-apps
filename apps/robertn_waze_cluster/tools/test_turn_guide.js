@@ -46,15 +46,15 @@ const quiet = () => {
 };
 
 /* A reply with one turn, as the car sends it. */
-function reply(direction, dist) {
+function reply(direction, dist, road) {
     return { GuidanceEventListError: 'NO_ERROR', viewContent: [{ eventsInView: [{ intersection: {
         uid: '2', formattedDistance: { distance: dist || '200', unit: 'METER', rawDistance: 1 },
-        description: { elements: [{ text: 'Example Street' }] }, direction, detailedGeometry: 'UNDEFINED' } }] }] };
+        description: { elements: [{ text: road || 'Example Street' }] }, direction, detailedGeometry: 'UNDEFINED' } }] }] };
 }
 const NO_TURN = { GuidanceEventListError: 'NO_ERROR', viewContent: [{ eventsInView: [] }] };
 const LANES = { rows: [{ lanes: [{ directionToFollow: 'STRAIGHT_ON', otherDirections: [], isHighlighted: true, directionsToFollow: ['STRAIGHT_ON'] },
     { directionToFollow: 'NONE', otherDirections: ['RIGHT'], isHighlighted: false, directionsToFollow: [] }] }] };
-const card = (arrow, dist, lanes) => ({ arrow, exit: '', angle: '', side: '', dist: dist || '200 m', road: 'Example Street',
+const card = (arrow, dist, lanes) => ({ arrow, exit: '', angle: '', side: '', dist: dist || '200 m', road: 'Example Street', marks: '',
     lanes: lanes || '' });
 const told = (c) => Object.assign({ cmd: 'turn' }, c);
 
@@ -213,6 +213,16 @@ async function main() {
         o.lanesFail = true;
         await sleep(200);
         assert.deepStrictEqual(await r.read(), { card: card('straight') }, 'no longer held after lanesHoldMs');
+    });
+    await check('the reader: a turn that differs only in its exit\'s number is another turn: it never takes the other\'s lanes', async () => {
+        const o = { reply: () => reply('STRAIGHT_ON', '200', 'Exit 23B: I-95 N'), lanes: () => LANES };
+        const r = turnReader(builders(o), quiet(), { readMs: 200, lanesHoldMs: 1000 });
+        assert.strictEqual((await r.read()).card.lanes, 's*,r');
+        o.lanesFail = true;
+        assert.strictEqual((await r.read()).card.lanes, 's*,r', 'the same turn: held');
+        o.reply = () => reply('STRAIGHT_ON', '200', 'Exit 24: I-95 N');
+        const next = (await r.read()).card;
+        assert.deepStrictEqual([next.marks, next.road, next.lanes], ['exit:24,i:95', 'I-95 N', ''], 'another exit: not held');
     });
     await check('the reader: lanes failing three times in a row are not read for lanesWaitMs (10 s by default), then read again', async () => {
         assert.strictEqual(LANES_WAIT_MS, 10000);
@@ -453,6 +463,22 @@ async function main() {
         assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'note').map((m) => m.text),
             ['lanes guidance: {"rows":[]}', 'card: right 200 m, no lanes', 'lanes guidance: read failed (timeout)']);
         assert.ok(t.log.lines.includes('info: turn card: lanes guidance: read failed (timeout)'), t.log.lines.join('\n'));
+    });
+    await check('the turn told carries the street line\'s marks, the exit box and the shields, and the street without the exit\'s words; ' +
+            'the notes carry neither', async () => {
+        showing();
+        render.received.length = 0;
+        render.turn = null;
+        const b = builders({ reply: () => reply('RIGHT', '300', 'Take Exit 23B for I-95 N toward Waltham') });
+        const t = make({}, { reader: turnReader(b, quiet(), { readMs: 200 }) });
+        t.sync.start();
+        await until('the turn told', () => render.turn);
+        await until('a note told', () => render.count('note') > 0);
+        t.stop();
+        assert.deepStrictEqual(render.turn, told(Object.assign(card('right', '300 m'),
+            { road: 'I-95 N toward Waltham', marks: 'exit:23B,i:95' })));
+        const notes = render.received.filter((m) => m.cmd === 'note').map((m) => m.text);
+        assert.ok(notes.every((n) => !/I-95|23B|Waltham|exit:|i:95/.test(n)), notes.join('\n'));
     });
     await check('the card off: nothing read or told, no connection kept; looked at again at recheck()', async () => {
         showing();

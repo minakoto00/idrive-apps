@@ -21,7 +21,8 @@
  *                    cut at its top and bottom (patchd saves it)
  *                   {"cmd":"hud","hud_eta":"0"|"1"|"hud_miles":"0"|"1"}  the HUD's arrival on or off, its
  *                    distances in miles or metric (patchd saves them)
- *                   {"cmd":"turn","arrow","exit","dist","road","lanes"}  the next turn for the card (turn_guide.js)
+ *                   {"cmd":"turn","arrow","exit","angle","side","dist","road","marks","lanes"}  the next turn for
+ *                    the card (turn_guide.js; marks: "exit:23B,i:95", what is drawn before road)
  *                   {"cmd":"eta","arrival","left","left_unit","dist","dist_unit","traffic"}  the trip's arrival
  *                    (turn_guide.js; arrival, left and dist empty: none)
  *                   {"cmd":"drive","sport":"0"|"1"}  the car in a Sport mode or not (drive_mode.js)

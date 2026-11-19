@@ -11,8 +11,8 @@
  * BMW's own navigation lists for its own.
  *
  * Out: cardOf(reply, lanes) -> { arrow, exit, angle, side, dist, road,
- * lanes }, all strings, the render's {"cmd":"turn"} fields, or null (no turn
- * to show).
+ * marks, lanes }, all strings, the render's {"cmd":"turn"} fields, or null
+ * (no turn to show).
  *   arrow  the icon the render draws (its card_pick.h), as the HUD card's
  *          review picked them:
  *          a turn: straight, slight_, sharp_ and plain left / right,
@@ -32,7 +32,12 @@
  *   angle  a roundabout's exit, degrees clockwise from straight on (0-359), else ''
  *   side   at a roundabout, the side traffic drives on: left, right, or '' (not given)
  *   dist   "450 m", "1.2 km": the number as the car words it; '' when none
- *   road   the street or exit name, one plain line, at most ROAD_MAX characters
+ *   road   the street or exit name, one plain line, at most ROAD_MAX
+ *          characters, without a motorway exit's words that marks holds
+ *          ("Take Exit 23B for " goes)
+ *   marks  what the render draws before road, read from it
+ *          (road_marks.js): "exit:23B,i:95", the exit's box first, then at
+ *          most two route shields (i, us, state); '' when none
  *   lanes  "s*,s+r*,r": one item a lane, left to right: its arrows (s, l, r,
  *          sl, sr, hl, hr, ul, ur) joined by +, each once, * on the one to
  *          take; - for none; at most LANES_MAX, the ones around the lanes to
@@ -65,6 +70,8 @@
  *   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 'use strict';
+
+const { roadLine, marksField } = require('./road_marks.js');
 
 const ROAD_MAX = 80;
 const LANES_MAX = 6;
@@ -133,14 +140,17 @@ function unionOf(e) {
     return keys.length === 1 ? { kind: keys[0], body: item[keys[0]] } : null;
 }
 
-/* The street or exit name: the description's text pieces as one line. */
+/* The street or exit name and its marks, { road, marks }: the
+ * description's text pieces as one line, read for its marks, the text left
+ * cut to ROAD_MAX. */
 function roadOf(body) {
     const els = isObj(body.description) && Array.isArray(body.description.elements) ? body.description.elements : [];
     const text = plain(els.map((x) => (isObj(x) && typeof x.text === 'string' ? x.text : '')).join(' '));
     /* by characters, never half of one: a lone surrogate would go to the
      * render as a \u escape, which its reader does not take */
     const whole = (ch) => ch.length > 1 || ch < '\ud800' || ch > '\udfff';
-    return Array.from(text).filter(whole).slice(0, ROAD_MAX).join('');
+    const line = roadLine(Array.from(text).filter(whole).join(''));
+    return { road: Array.from(line.text).slice(0, ROAD_MAX).join(''), marks: marksField(line.marks) };
 }
 
 /* formattedDistance as "450 m"; '' with no unit or no number. A fraction
@@ -291,8 +301,9 @@ function cardOf(reply, lanes) {
         const u = unionOf(events[i]);
         const a = u ? arrowOf(u.kind, u.body) : null;
         if (a) {
-            return { arrow: a.arrow, exit: a.exit, angle: a.angle, side: a.side, dist: distOf(u.body), road: roadOf(u.body),
-                lanes: lanesOf(lanes) };
+            const line = roadOf(u.body);
+            return { arrow: a.arrow, exit: a.exit, angle: a.angle, side: a.side, dist: distOf(u.body), road: line.road,
+                marks: line.marks, lanes: lanesOf(lanes) };
         }
     }
     return null;

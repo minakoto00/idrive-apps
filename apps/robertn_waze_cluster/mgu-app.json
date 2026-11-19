@@ -15,6 +15,7 @@
     "src/previews.js",
     "src/drive_mode.js",
     "src/render_link.js",
+    "src/road_marks.js",
     "src/turn_decode.js",
     "src/units.js",
     "src/eta_decode.js",

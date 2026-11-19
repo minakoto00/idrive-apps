@@ -63,6 +63,7 @@ make -C native/waze-on-cluster test test-x86 target
 node apps/robertn_waze_cluster/tools/test_control.js
 node apps/robertn_waze_cluster/tools/test_page.js
 node apps/robertn_waze_cluster/tools/test_drive_mode.js
+node apps/robertn_waze_cluster/tools/test_road_marks.js
 node apps/robertn_waze_cluster/tools/test_turn_decode.js
 node apps/robertn_waze_cluster/tools/test_eta_decode.js
 node apps/robertn_waze_cluster/tools/test_turn_guide.js

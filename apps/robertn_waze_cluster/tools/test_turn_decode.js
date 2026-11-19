@@ -47,7 +47,8 @@ function check(name, fn) {
 }
 
 check('a right turn in 200 m, as CarPlay hands it to the car: the arrow, the distance as the car words it, the street', () => {
-    assert.deepStrictEqual(cardOf(reply([turn('RIGHT')])), { arrow: 'right', exit: '', angle: '', side: '', dist: '200 m', road: 'Example Street', lanes: '' });
+    assert.deepStrictEqual(cardOf(reply([turn('RIGHT')])),
+        { arrow: 'right', exit: '', angle: '', side: '', dist: '200 m', road: 'Example Street', marks: '', lanes: '' });
 });
 
 check('each turn direction has its arrow, by name or by the catalog\'s number', () => {
@@ -66,7 +67,7 @@ check('a roundabout carries its exit\'s number, its angle and the side traffic d
     const r = (n, a, side) => reply([event('roundabout', { exitAngle: a, exitNumber: n, driveDirection: side }, '400'),
         event('destinationManeuver', { uid: '5', position: 'LEFT', isCheckeredFlag: true, stopOverNumber: 0 }, ' ', 'NONE')]);
     assert.deepStrictEqual(cardOf(r(1, 307, 'LEFT')),
-        { arrow: 'roundabout', exit: '1', angle: '307', side: 'left', dist: '400 m', road: 'Example Street', lanes: '' });
+        { arrow: 'roundabout', exit: '1', angle: '307', side: 'left', dist: '400 m', road: 'Example Street', marks: '', lanes: '' });
     assert.strictEqual(cardOf(r(255, 90, 'RIGHT')).exit, '');
     assert.strictEqual(cardOf(r(2, 90, 'RIGHT')).side, 'right');
     assert.strictEqual(cardOf(r(2, 90, 2)).side, 'right');
@@ -81,7 +82,7 @@ check('a roundabout carries its exit\'s number, its angle and the side traffic d
 check('a branch as the review picked: the Y for a road leaving or a fork, the off ramp for a motorway exit', () => {
     const b = (branchType) => cardOf(reply([event('branch', { branchType, detailedGeometry: 'UNDEFINED' }, '1.1', 'KM')]));
     assert.deepStrictEqual(b('BRANCH_LEFT'),
-        { arrow: 'keep_left', exit: '', angle: '', side: '', dist: '1.1 km', road: 'Example Street', lanes: '' });
+        { arrow: 'keep_left', exit: '', angle: '', side: '', dist: '1.1 km', road: 'Example Street', marks: '', lanes: '' });
     const arrows = { BRANCH_RIGHT: 'keep_right', FORK_LEFT: 'keep_left', FORK_RIGHT: 'keep_right',
         HIGHWAY_OUT_LEFT: 'offramp_left', HIGHWAY_OUT_RIGHT: 'offramp_right', HIGHWAY_OUT_STRAIGHT: 'straight',
         HIGHWAY_IN_LEFT: 'merge_left', HIGHWAY_IN_RIGHT: 'merge_right', HIGHWAY_IN_STRAIGHT: 'straight',
@@ -123,7 +124,7 @@ check('along the main road a slight turn, a lane change OsmAnd\'s jog; a destina
     assert.strictEqual(one('laneChange', { changeSide: 1 }), 'lane_change_left');
     assert.strictEqual(one('laneChange', { changeSide: 'NONE' }), 'follow');
     assert.deepStrictEqual(cardOf(reply([event('destinationManeuver', { position: 'CENTER', isCheckeredFlag: true, stopOverNumber: 0 }, '60')])),
-        { arrow: 'arrive', exit: '', angle: '', side: '', dist: '60 m', road: 'Example Street', lanes: '' });
+        { arrow: 'arrive', exit: '', angle: '', side: '', dist: '60 m', road: 'Example Street', marks: '', lanes: '' });
     const d = (position, flag) => one('destinationManeuver', { position, isCheckeredFlag: flag, stopOverNumber: flag ? 0 : 1 });
     assert.strictEqual(d('LEFT', true), 'arrive_left');
     assert.strictEqual(d('RIGHT', true), 'arrive_right');
@@ -143,12 +144,14 @@ check('onto a ferry or a car train: their own icons; a kind of transport the cat
 check('a reply whose view is not in a list (as pull request #94\'s app allows for) reads the same', () => {
     const r = reply([turn('LEFT', '350')]);
     r.viewContent = r.viewContent[0];
-    assert.deepStrictEqual(cardOf(r), { arrow: 'left', exit: '', angle: '', side: '', dist: '350 m', road: 'Example Street', lanes: '' });
+    assert.deepStrictEqual(cardOf(r),
+        { arrow: 'left', exit: '', angle: '', side: '', dist: '350 m', road: 'Example Street', marks: '', lanes: '' });
 });
 
 check('what is not a manoeuvre never stands in for the next turn', () => {
     const r = reply([event('laneGuiding', {}), event('pointOfInterest', {}), event('tunnel', {}), turn('LEFT', '350')]);
-    assert.deepStrictEqual(cardOf(r), { arrow: 'left', exit: '', angle: '', side: '', dist: '350 m', road: 'Example Street', lanes: '' });
+    assert.deepStrictEqual(cardOf(r),
+        { arrow: 'left', exit: '', angle: '', side: '', dist: '350 m', road: 'Example Street', marks: '', lanes: '' });
 });
 
 check('a kind newer than the catalog shows as "follow the route" when it has a distance', () => {
@@ -194,6 +197,21 @@ check('the street name is one plain line: pieces joined, control characters out,
     assert.strictEqual(cardOf(none).road, '');
 });
 
+check('a US exit and route in the line: the exit box and the shield in marks, the exit\'s words out of the street, the route\'s kept', () => {
+    const c = cardOf(reply([event('branch', { branchType: 'HIGHWAY_OUT_RIGHT', detailedGeometry: 'UNDEFINED' }, '0.5', 'MILE_US',
+        'Take Exit 23B for I-95 N toward Waltham')]));
+    assert.deepStrictEqual(c, { arrow: 'offramp_right', exit: '', angle: '', side: '', dist: '0.5 mi', road: 'I-95 N toward Waltham',
+        marks: 'exit:23B,i:95', lanes: '' });
+    /* the pieces joined first, then read */
+    const r = reply([turn('LEFT')]);
+    r.viewContent[0].eventsInView[0].intersection.description.elements = [{ text: 'Exit 25' }, { text: 'toward I-90 W / Boston' }];
+    assert.deepStrictEqual([cardOf(r).marks, cardOf(r).road], ['exit:25,i:90', 'toward I-90 W / Boston']);
+    /* the street cut to ROAD_MAX characters once the exit's words are out */
+    const long = 'Example Street '.repeat(20);
+    const cut = cardOf(reply([turn('LEFT', '200', 'METER', `Take Exit 7 for US-1 ${long}`)]));
+    assert.deepStrictEqual([cut.marks, cut.road], ['exit:7,us:1', `US-1 ${long}`.slice(0, ROAD_MAX)]);
+});
+
 check('the card goes to the render as plain JSON: no \\u escape, which the render\'s reader does not take', () => {
     /* half of a surrogate pair, a whole one, quotes and a backslash */
     const road = 'Ex\ud83dample \ud83d\ude97 "Street" \\ \udc00End';
@@ -206,7 +224,7 @@ check('lanes as the car sent them on the drive: two straight on to take, a right
     const v = lanes([lane('STRAIGHT_ON', [], true), lane('STRAIGHT_ON', [], true), lane('NONE', ['RIGHT'], false)]);
     assert.strictEqual(lanesOf(v), 's*,s*,r');
     assert.deepStrictEqual(cardOf(reply([turn('STRAIGHT_ON', '900')]), v),
-        { arrow: 'straight', exit: '', angle: '', side: '', dist: '900 m', road: 'Example Street', lanes: 's*,s*,r' });
+        { arrow: 'straight', exit: '', angle: '', side: '', dist: '900 m', road: 'Example Street', marks: '', lanes: 's*,s*,r' });
 });
 
 check('a lane shows all its arrows, each once, * on the one to take; every direction has its letters', () => {

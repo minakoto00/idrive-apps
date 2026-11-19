@@ -30,7 +30,8 @@
  *
  * The readers keep notes for the drive log (takeNotes()): each new lanes
  * value of both sources, failed lane reads, and each change of the card's
- * arrow or lanes, never the street; the trip's values at most every
+ * arrow or lanes, never the street or its marks (its route shields and
+ * exit number); the trip's values at most every
  * TRIP_NOTE_MS (the render logs 30 notes a minute), without where the
  * destination is. The sync logs them and tells them to the render,
  * {"cmd":"note","text":...}, which keeps them in its own log, the one Save
@@ -183,7 +184,7 @@ function noteBox() {
 }
 
 /* The card as one note: its arrow, a roundabout's exit and angle, the
- * distance and the lanes, never the street. */
+ * distance and the lanes, never the street or its marks. */
 function cardNote(card, held) {
     if (!card) {
         return 'card: none';
@@ -221,9 +222,10 @@ function turnReader(someipBuilders, log, options) {
     /* the lanes last read, for the turn they came with: { key, value, at } */
     let held = null;
     let lastNote = null;
-    /* the lanes for the turn: the ones read now, else the same turn's held ones */
+    /* the lanes for the turn: the ones read now, else the same turn's held
+     * ones (a turn: its arrow, its exits and its street line) */
     const lanesFor = (bare, got) => {
-        const key = bare ? [bare.arrow, bare.exit, bare.angle, bare.road].join('|') : '';
+        const key = bare ? [bare.arrow, bare.exit, bare.angle, bare.road, bare.marks].join('|') : '';
         if (got.ok) {
             held = { key, value: got.value, at: Date.now() };
             return { value: got.value, held: false };

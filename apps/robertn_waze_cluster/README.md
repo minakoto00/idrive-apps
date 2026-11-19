@@ -143,7 +143,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   the HUD map: the street and, at the right, the arrow and the distance in
   a row over the map, and the lanes under the map's right end. It works
   with navigation apps that give the car their turns: Apple Maps does,
-  Google Maps is reported to, Waze does not. Experimental: not yet
+  Google Maps is reported to, Waze does not. On a US road, the street gets
+  the shields of the Interstate, US and state routes it names (two at
+  most) before it, and a motorway exit's number is drawn in a small box
+  with an arrow, in place of the words "Exit 23B". Experimental: not yet
   confirmed on a car. Unticked (the default), nothing is drawn. You can
   change it only while **Show on** has the HUD.
 - **Arrival on HUD:** ticked, the trip's arrival is drawn in the lower right
@@ -320,6 +323,7 @@ node tools/test_page.js              # the page against a fake SDK and HMI
 WOC_PAGE_HMI=ID8 node tools/test_page.js   # the same with iDrive 8's page
 node tools/test_profiles.js          # the driver profiles against fake sockets and SessionManager
 node tools/test_drive_mode.js        # the driving mode against a fake FES and the fake render
+node tools/test_road_marks.js        # the street line as its route shields, exit box and text
 node tools/test_turn_decode.js       # BMW's guidance replies as the turn card's fields
 node tools/test_eta_decode.js        # BMW's trip values as the arrival's fields; distances in miles or metric
 node tools/test_turn_guide.js        # the next turn and the trip against fake guidance and the fake render
@@ -349,6 +353,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/drive_mode.js` | the car's driving mode, for Hide HUD map in Sport mode |
 | `src/turn_guide.js`, `src/lane_reader.js` | the next turn of the route and the trip, for Turn card on HUD and Arrival on HUD |
 | `src/turn_decode.js` | the turn card's fields; the decoder ported from idrive7-apps' Redline (MIT, notice in the file) |
+| `src/road_marks.js` | the turn card's street line as its route shields and exit box |
 | `src/eta_decode.js` | the arrival's fields; the decoder ported from idrive7-apps' ETA Bar (MIT, notice in the file) |
 | `src/units.js` | a distance in miles or metric, for Distances in miles |
 | `src/render_link.js` | the app's connection to the map service while the page is closed |

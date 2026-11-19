@@ -24,6 +24,13 @@ turn card position puts it back. Street names are drawn in Latin letters
 only for now. Unticked, the default, nothing is read or drawn. The lane
 reads go into the logs that Save logs collects, without street names.
 
+Route shields and exit numbers on the turn card (experimental, not yet
+confirmed on a car). On a US road, the street gets the shields of the
+Interstate, US and state routes it names (two at most) before it, and a
+motorway exit's number is drawn in a small box with an arrow toward the
+exit, in place of the words "Exit 23B". Other countries' roads stay as
+text.
+
 Map height with turn card, a slider in HUD. While the turn card is on, the
 HUD map is cut equally at its top and bottom so the street row above it and
 the lanes below it fit: 60 % to 100 % of its height, 80 % by default. Kept

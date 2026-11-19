@@ -886,7 +886,7 @@ async function main() {
         await until('saved', () => patch.received.some((m) => m.cmd === 'hud-card' && m.on === 1) && patch.map.hud_card === 1);
         await until('the next turn told to the render', () => render.turn !== null);
         assert.deepStrictEqual(render.turn,
-            { cmd: 'turn', arrow: 'right', exit: '', angle: '', side: '', dist: '200 m', road: 'Example Street', lanes: '' });
+            { cmd: 'turn', arrow: 'right', exit: '', angle: '', side: '', dist: '200 m', road: 'Example Street', marks: '', lanes: '' });
         turnDirection = 'UTURN_LEFT';
         await until('another turn told', () => render.turn && render.turn.arrow === 'uturn_left');
         turnDirection = null;
