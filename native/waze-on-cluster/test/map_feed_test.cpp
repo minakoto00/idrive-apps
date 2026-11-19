@@ -633,6 +633,11 @@ static void hud_turn_card()
     pump(500, &f1);
     ok("the distance counting down: the row drawn again, the layers kept",
        drawn(row(nearer, 1.0f, 480, 44)) && !drawn(row(right, 1.0f, 480, 44)) && cards() == c);
+    Turn shields = nearer;
+    shields.marks = "exit:23B,i:95";
+    feeds.set_turn(shields, b.now);
+    pump(500, &f1);
+    ok("the road's marks told: the row drawn again", drawn(row(shields, 1.0f, 480, 44)) && !drawn(row(nearer, 1.0f, 480, 44)));
     Turn left;
     left.arrow = "left";
     left.dist = "1.2 km";

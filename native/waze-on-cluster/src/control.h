@@ -17,9 +17,10 @@
  *                  {"cmd":"hud","hud_card_crop":"0".."40"}  the HUD map that much shorter while
  *                                   the card is on, cut at its top and bottom (hud_card.h)
  *                  {"cmd":"turn","arrow":"right","exit":"","angle":"","side":"","dist":"450 m",
- *                   "road":"Example Street","lanes":"s*,s+r*,r"}  the next turn for the card
- *                                   (hud_card.h); an empty arrow: none; a turn counts for
- *                                   5 s (MapFeeds::kTurnHoldMs) unless told again
+ *                   "road":"Example Street","lanes":"s*,s+r*,r","marks":"exit:23B,i:95"}  the next
+ *                                   turn for the card (hud_card.h; marks: card_draw.h); an
+ *                                   empty arrow: none; a turn counts for 5 s
+ *                                   (MapFeeds::kTurnHoldMs) unless told again
  *                  {"cmd":"hud","hud_eta":"0"|"1"}  the HUD's arrival on or off (hud_card.h)
  *                  {"cmd":"hud","hud_miles":"0"|"1"}  the app's distances in miles or not: kept
  *                                   and told back only, the app converts them

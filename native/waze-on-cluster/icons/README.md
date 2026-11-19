@@ -36,7 +36,18 @@ terms of service: nothing here comes from it.
 | `material_flyover.svg` | Material Symbols `flyover`, outlined, [google/material-design-icons](https://github.com/google/material-design-icons/blob/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/flyover/materialsymbolsoutlined/flyover_24px.svg) | Apache-2.0 (`LICENSES/Apache-2.0.txt`) | overpasses |
 | `material_directions_boat.svg`, `material_train.svg` | Material Symbols `directions_boat` and `train`, outlined, same repository | Apache-2.0 | ferries, car trains |
 | `maki_tunnel.svg` | Maki `tunnel`, [mapbox/maki](https://github.com/mapbox/maki/tree/28e2a3602e4bde033a1dd388e86e9c117b425e34/icons) | CC0 1.0 | underpasses |
+| `americana_shield_us_interstate_2.svg`, `americana_shield_us_interstate_3.svg` | OSM Americana's Interstate shields, `icons/shield_us_interstate_2.svg` and `_3.svg` of [osm-americana/openstreetmap-americana](https://github.com/osm-americana/openstreetmap-americana/tree/d104ffc1d0c575ba6436105352a1402a94750c86/icons) | CC0 1.0 | Interstates before the road |
+| `americana_shield_badge_2.svg`, `americana_shield_badge_3.svg` | Its US route badges, `icons/shield_badge_2.svg` and `_3.svg`, same commit | CC0 1.0 | US routes |
+| `material_arrow_outward.svg` | Material Symbols `arrow_outward`, outlined, [google/material-design-icons](https://github.com/google/material-design-icons/blob/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/arrow_outward/materialsymbolsoutlined/arrow_outward_24px.svg) | Apache-2.0 | the exit box's arrow |
 
 Changed: each is fitted into the card's 32-unit box as the review showed
 it (the pictograms smaller than the box, as the arrows' heads leave room);
-OsmAnd's grey is the card's grey.
+OsmAnd's grey is the card's grey. The shields keep their colours and are
+scaled to 20 units high. The exit's arrow is stroked 56 units of its 960
+around its outline, a little bolder.
+
+OSM Americana draws a state route's shield by code, not from a file
+(maplibre-gl-shields' rounded rectangle, the same box for every state as
+for Massachusetts); the baker draws it from those measures: 20 x 20 units
+for a number of up to two characters, 25 x 20 for a longer one, its
+corners 2 round, white with a black edge 1 unit wide.

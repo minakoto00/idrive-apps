@@ -11,6 +11,9 @@ lanes, set from Maps on cluster. Off by default.
 Experimental: the arrival time, the time left and the distance left on the HUD
 map, set from Maps on cluster. Off by default.
 
+The turn beside the HUD map shows US route shields and a motorway exit's number
+in a box.
+
 ## 0.21.8
 
 On iDrive 8, install the Cluster renderer update too: the map returns to the

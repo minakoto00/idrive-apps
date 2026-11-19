@@ -34,6 +34,13 @@ const float kLaneLine = 2, kLaneLineTop = 2, kLaneLineBottom = 34, kDash = 8, kD
 /* The arrival's labels' size, and the baselines of its values and labels
  * below its block's top. */
 const float kLabelPx = 16, kEtaValueBase = 22, kEtaLabelBase = 42;
+/* The marks before the road: a shield's height; the exit box's height, its
+ * outline's width and corner, its number's size, its arrow's square, and
+ * the room in it before the number, between the number and the arrow and
+ * after the arrow; the gap between marks, and after the last. */
+const float kShieldPx = 28, kExitH = 26, kExitLine = 1.5f, kExitCorner = 2, kExitTextPx = 18, kExitArrow = 16;
+const float kExitLeft = 6, kExitArrowGap = 2, kExitRight = 3, kMarkGap = 6, kMarksGap = 10;
+const size_t kMarkLabelMax = 7;
 
 float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -138,25 +145,27 @@ void paint_shape(Canvas *c, const card::Shape &s, int x0, int y0, int x1, int y1
     }
 }
 
-/* An icon (card_icons.h) `size` pixels square, its top left at (x, y):
- * each path in turn, white or `grey`, cut at the square's edges as Mapbox's
+/* An icon (card_icons.h) `size` pixels high, its top left at (x, y): each
+ * path in turn, in its colour or `grey`, cut at its box's edges as Mapbox's
  * own views cut them (a stem drawn past its box's foot). */
 void paint_icon(Canvas *c, const card::Pick &pick, float x, float y, float size, Colour grey)
 {
-    const auto inside = [&](int px, int py) { return px + 0.5f >= x && px + 0.5f < x + size && py + 0.5f >= y && py + 0.5f < y + size; };
+    const float unit = size / pick.icon->h, w = pick.icon->w * unit;
+    const auto inside = [&](int px, int py) { return px + 0.5f >= x && px + 0.5f < x + w && py + 0.5f >= y && py + 0.5f < y + size; };
     card::IconPlace at;
     at.x = x;
     at.y = y;
-    at.unit = size / pick.icon->box;
+    at.unit = unit;
     at.mirror = pick.mirror;
     card::Cover cover;
     for (uint32_t i = 0; i < pick.icon->size; i++) {
         const card::IconPath &path = card::kIconPaths[pick.icon->at + i];
+        const Colour colour = path.grey ? grey : Colour{(uint8_t)(path.rgb >> 16), (uint8_t)(path.rgb >> 8), (uint8_t)path.rgb};
         card::path_cover(*pick.icon, path, at, c->w(), c->h(), &cover);
         for (int py = 0; py < cover.h; py++)
             for (int px = 0; px < cover.w; px++)
                 if (inside(cover.x0 + px, cover.y0 + py))
-                    c->paint(cover.x0 + px, cover.y0 + py, cover.v[(size_t)py * cover.w + px], path.grey ? grey : kWhite);
+                    c->paint(cover.x0 + px, cover.y0 + py, cover.v[(size_t)py * cover.w + px], colour);
     }
 }
 
@@ -325,6 +334,157 @@ void distance_parts(const std::string &dist, std::vector<uint32_t> *number, std:
     }
 }
 
+/* One character of a mark's label and the lettering it comes from. */
+struct Letter {
+    const HudCardFont *font;
+    const HudCardGlyph *glyph;
+};
+
+enum class MarkKind { Exit, Interstate, Us, State };
+
+/* A mark before the road (Turn::marks). */
+struct Mark {
+    MarkKind kind;
+    std::vector<Letter> label;
+};
+
+/* How each kind is drawn, in MarkKind's order: its name in Turn::marks; a
+ * shield's icon for a label of up to two characters and for a longer one,
+ * the label's room in it (units in from each side, of its 20-unit height)
+ * and colour. The exit has no icon: it is a box of its own (paint_mark). */
+struct MarkLook {
+    const char *key;
+    const char *icon, *wide_icon;
+    float left, right, top, bottom;
+    Colour label;
+};
+const MarkLook kMarkLooks[] = {
+    {"exit", nullptr, nullptr, 0, 0, 0, 0, kWhite},
+    {"i", "shield_interstate_2", "shield_interstate_3", 4, 4, 6, 5, kWhite},
+    {"us", "shield_us_2", "shield_us_3", 3, 3, 4, 5, kBlack},
+    {"state", "shield_state_2", "shield_state_3", 3, 3, 3, 3, kBlack},
+};
+static_assert(sizeof kMarkLooks / sizeof kMarkLooks[0] == (size_t)MarkKind::State + 1, "a look for each kind of mark");
+
+/* A label as lettered, each character from the digits when they have it,
+ * else from the text; false for one not 1-7 of 0-9, A-Z and "-", or with a
+ * character neither has. */
+bool label_letters(const std::string &label, std::vector<Letter> *out)
+{
+    out->clear();
+    if (label.empty() || label.size() > kMarkLabelMax)
+        return false;
+    for (const char ch : label) {
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || ch == '-'))
+            return false;
+        const HudCardGlyph *digit = hud_card_glyph(kCardDigits, (uint8_t)ch);
+        const Letter l = digit ? Letter{&kCardDigits, digit} : Letter{&kCardText, hud_card_glyph(kCardText, (uint8_t)ch)};
+        if (!l.glyph)
+            return false;
+        out->push_back(l);
+    }
+    return true;
+}
+
+/* Turn::marks ("exit:23B,i:95") as marks, in order. An item of a kind this
+ * build does not know, or with a label it cannot draw, is left out. */
+std::vector<Mark> parse_marks(const std::string &marks)
+{
+    std::vector<Mark> out;
+    for (size_t at = 0; at < marks.size();) {
+        const size_t comma = std::min(marks.find(',', at), marks.size()), colon = marks.find(':', at);
+        if (colon < comma)
+            for (size_t k = 0; k < sizeof kMarkLooks / sizeof kMarkLooks[0]; k++) {
+                Mark m{(MarkKind)k, {}};
+                if (marks.compare(at, colon - at, kMarkLooks[k].key) == 0 &&
+                    label_letters(marks.substr(colon + 1, comma - colon - 1), &m.label))
+                    out.push_back(m);
+            }
+        at = comma + 1;
+    }
+    return out;
+}
+
+/* A shield's icon: the wider one for a label of three characters or more. */
+const card::Icon *shield_icon(const Mark &m)
+{
+    const MarkLook &look = kMarkLooks[(size_t)m.kind];
+    return card::find_icon(m.label.size() > 2 ? look.wide_icon : look.icon);
+}
+
+float letters_width(const std::vector<Letter> &text, float px)
+{
+    float w = 0;
+    for (const Letter &l : text)
+        w += l.glyph->advance / 16.0f * px / l.font->px;
+    return w;
+}
+
+void paint_letters(Canvas *c, const std::vector<Letter> &text, float x, float baseline, float px, Colour colour)
+{
+    for (const Letter &l : text) {
+        const float k = px / l.font->px;
+        if (l.glyph->w && l.glyph->h)
+            paint_glyph(c, *l.font, *l.glyph, x, baseline, k, colour);
+        x += l.glyph->advance / 16.0f * k;
+    }
+}
+
+/* A rectangle's outline through x0..x1, y0..y1 with corners of radius r, as
+ * a closed line. */
+std::vector<Pt> rounded_outline(float x0, float y0, float x1, float y1, float r)
+{
+    const float quarter = 1.5707963f;
+    const struct {
+        float cx, cy;
+    } corners[] = {{x1 - r, y0 + r}, {x1 - r, y1 - r}, {x0 + r, y1 - r}, {x0 + r, y0 + r}};
+    std::vector<Pt> pts;
+    for (int k = 0; k < 4; k++)
+        for (int i = 0; i <= 8; i++) {
+            const float a = quarter * (k - 1 + i / 8.0f);
+            pts.push_back(Pt{corners[k].cx + r * std::cos(a), corners[k].cy + r * std::sin(a)});
+        }
+    pts.push_back(pts.front());
+    return pts;
+}
+
+/* The width of a mark at `scale`: a shield's by its icon, the exit's box
+ * whole pixels wide. */
+float mark_width(const Mark &m, float scale)
+{
+    if (!kMarkLooks[(size_t)m.kind].icon)
+        return std::ceil((kExitLeft + kExitArrowGap + kExitArrow + kExitRight) * scale + letters_width(m.label, kExitTextPx * scale));
+    const card::Icon *icon = shield_icon(m);
+    return icon->w * kShieldPx * scale / icon->h;
+}
+
+/* A mark from x, centred on y = mid. A shield: its icon, its label as large
+ * as fits its room (by the capital height and by width), centred. The exit
+ * (Google Maps' banner): an outline, the number, then an arrow up and
+ * toward the side the turn leaves by. */
+void paint_mark(Canvas *c, const Mark &m, float x, float mid, float scale, bool left)
+{
+    const MarkLook &look = kMarkLooks[(size_t)m.kind];
+    const float w = mark_width(m, scale);
+    if (!look.icon) {
+        const float h = kExitH * scale, line = kExitLine * scale, top = std::floor(mid - h / 2), arrow = kExitArrow * scale;
+        card::Shape box;
+        box.lines.push_back(card::Line{rounded_outline(x + line / 2, top + line / 2, x + w - line / 2, top + h - line / 2, kExitCorner * scale),
+                                       line, false, false});
+        paint_shape(c, box, (int)std::floor(x), (int)top, (int)std::ceil(x + w), (int)std::ceil(top + h), kWhite, kWhite);
+        paint_letters(c, m.label, x + kExitLeft * scale, centred_baseline(mid, kExitTextPx * scale), kExitTextPx * scale, kWhite);
+        paint_icon(c, card::Pick{card::find_icon("exit_arrow"), left}, x + w - (kExitRight * scale + arrow), std::floor(mid - arrow / 2), arrow,
+                   kWhite);
+        return;
+    }
+    const card::Icon *icon = shield_icon(m);
+    const float h = kShieldPx * scale, top = std::floor(mid - h / 2), unit = h / icon->h;
+    paint_icon(c, card::Pick{icon, false}, x, top, h, kWhite);
+    const float x0 = x + look.left * unit, x1 = x + w - look.right * unit, y0 = top + look.top * unit, y1 = top + h - look.bottom * unit;
+    const float px = std::min((y1 - y0) / kCapHeight, (x1 - x0) / letters_width(m.label, 1));
+    paint_letters(c, m.label, (x0 + x1 - letters_width(m.label, px)) / 2, (y0 + y1 + kCapHeight * px) / 2, px, look.label);
+}
+
 }  // namespace
 
 void draw_card_row(const Turn &turn, float scale, unsigned w, unsigned h, CardImage *out)
@@ -357,8 +517,20 @@ void draw_card_row(const Turn &turn, float scale, unsigned w, unsigned h, CardIm
         paint_text(&c, kCardDigits, number, x, baseline, digit_px, kWhite);
         paint_text(&c, kCardText, unit, x + number_w + kUnitGap * scale, baseline, text_px, kWhite);
     }
-    const std::vector<uint32_t> name = fitted_name(turn.road, text_px, group - kNameGap * scale);
-    paint_text(&c, kCardText, name, 0, centred_baseline(mid, text_px), text_px, kWhite);
+    /* the marks from the left edge, each only if it has room; the name after them */
+    const float room = group - kNameGap * scale;
+    const bool left = turn.arrow.size() >= 5 && turn.arrow.compare(turn.arrow.size() - 5, 5, "_left") == 0;
+    float next = 0, name_x = 0;
+    for (const Mark &m : parse_marks(turn.marks)) {
+        const float end = next + mark_width(m, scale);
+        if (end > room)
+            continue;
+        paint_mark(&c, m, next, mid, scale, left);
+        next = std::round(end + kMarkGap * scale);
+        name_x = std::round(end + kMarksGap * scale);
+    }
+    const std::vector<uint32_t> name = fitted_name(turn.road, text_px, room - name_x);
+    paint_text(&c, kCardText, name, name_x, centred_baseline(mid, text_px), text_px, kWhite);
 }
 
 void draw_card_lanes(const std::string &lanes, float scale, unsigned w, unsigned h, CardImage *out)

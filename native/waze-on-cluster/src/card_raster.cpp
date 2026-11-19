@@ -30,7 +30,7 @@ std::vector<Contour> contours(const Icon &icon, const IconPath &path, const Icon
 {
     const float *n = kIconNumbers + path.at, *end = n + path.size;
     const auto px = [&](float x, float y) {
-        return P{at.x + (at.mirror ? icon.box - x : x) * at.unit, at.y + y * at.unit};
+        return P{at.x + (at.mirror ? icon.w - x : x) * at.unit, at.y + y * at.unit};
     };
     std::vector<Contour> out;
     P pen{0, 0};

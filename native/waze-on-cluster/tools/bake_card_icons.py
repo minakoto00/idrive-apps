@@ -11,11 +11,15 @@ PaintCode documents of mapbox/navigation-ui-resources (CC0 1.0, public
 domain; see icons/README.md for the commit and the files' hashes). The
 three-way forks and the lane changes are OsmAnd's, the overpass, the ferry
 and the car train Material Symbols, the underpass Maki's: SVGs in icons/.
+The routes' shields before the road are OSM Americana's (CC0 1.0), its
+state route box drawn here from its measures, and the exit box's arrow is
+Material Symbols' arrow_outward: SVGs in icons/ too.
 
-Each icon is a list of paths, each filled or stroked in the card's white
-(Mapbox's primary colour) or its grey (the secondary), in a square box of
-units: Mapbox's 32 (turns) and 30 (lanes); the SVG icons are fitted into a
-32 box as the review page showed them. A path is its commands as numbers:
+Each icon is a list of paths, each filled or stroked in its own colour or
+in the card's grey (Mapbox's secondary colour; their primary is white), in
+a box of units: Mapbox's 32 square (turns) and 30 (lanes); the other SVG
+icons are fitted into a 32 box as the review page showed them, and the
+shields are 20 high, as wide as drawn. A path is its commands as numbers:
 0 x y (move), 1 x y (line), 2 x1 y1 x2 y2 x y (curve), 3 (close).
 
 The turn arrows' heads are drawn smaller than Mapbox's (HEAD_SCALE): the
@@ -50,6 +54,17 @@ SVGS = {
     'underpass': ('maki_tunnel.svg', 0.8), 'ferry': ('material_directions_boat.svg', 0.75),
     'car_train': ('material_train.svg', 0.75),
 }
+# The marks before the road (card_draw.cpp): OSM Americana's route shields, SHIELD_H units high, each
+# path in its own colours; its state route box, which it draws by code (maplibre-gl-shields'
+# roundedRectangle, as for Massachusetts), by width; and the exit box's arrow.
+SHIELD_H = 20
+SHIELDS = {
+    'shield_interstate_2': 'americana_shield_us_interstate_2.svg', 'shield_interstate_3': 'americana_shield_us_interstate_3.svg',
+    'shield_us_2': 'americana_shield_badge_2.svg', 'shield_us_3': 'americana_shield_badge_3.svg',
+}
+STATE_BOXES = {'shield_state_2': 20, 'shield_state_3': 25}
+EXIT_ARROW = 'material_arrow_outward.svg'
+EXIT_ARROW_STROKE = 56   # units of its 960 box around its outline: the review's arrow, a little bolder
 
 # ---- affine matrices: (a, b, c, d, e, f), x' = a x + c y + e, y' = b x + d y + f ----
 
@@ -567,6 +582,66 @@ def svg_icon(path, share):
     return out
 
 
+def svg_props(attrs):
+    """A path element's paint: its attributes, its style's properties over them."""
+    props = dict(re.findall(r'([\w-]+)="([^"]*)"', attrs))
+    props.update((k, v.strip()) for k, v in re.findall(r'([\w-]+)\s*:\s*([^;]+)', props.get('style', '')))
+    return props
+
+
+def rgb(colour):
+    """'#bf2033' or '#fff' as 0xRRGGBB."""
+    h = colour.lstrip('#')
+    return int(h if len(h) == 6 else ''.join(c * 2 for c in h), 16)
+
+
+def svg_shield(path):
+    """An SVG's paths as it paints them, each fill and stroke in its colour, scaled to SHIELD_H units high:
+    (width, height, paths)."""
+    with open(path) as f:
+        text = f.read()
+    vb = re.search(r'viewBox="([^"]+)"', text)
+    if vb:
+        x0, y0, w, h = [float(v) for v in vb.group(1).replace(',', ' ').split()]
+    else:
+        x0 = y0 = 0
+        w, h = (float(re.search(r'<svg\b[^>]*\b%s="([\d.]+)"' % k, text).group(1)) for k in ('width', 'height'))
+    k = SHIELD_H / h
+    m = (k, 0, 0, k, -k * x0, -k * y0)
+    out = []
+    for attrs in re.findall(r'<path\b([^>]*)/?>', text):
+        p = svg_props(attrs)
+        contours = path_transform(svg_contours(p['d']), m)
+        if p.get('fill', '#000') != 'none':
+            out.append({'op': 'evenodd' if p.get('fill-rule') == 'evenodd' else 'fill', 'colour': rgb(p.get('fill', '#000')),
+                        'width': 0, 'round': False, 'contours': contours})
+        if p.get('stroke', 'none') != 'none':
+            out.append({'op': 'stroke', 'colour': rgb(p['stroke']), 'width': float(p.get('stroke-width', 1)) * k,
+                        'round': p.get('stroke-linejoin') == 'round', 'contours': contours})
+    return w * k, SHIELD_H, out
+
+
+def rounded_box(x0, y0, x1, y1, r):
+    """A rectangle with corners of radius r, y down."""
+    segs = [('L', (x1 - r, y0)), arc_cubic(x1 - r, y0 + r, r, -math.pi / 2, 0), ('L', (x1, y1 - r)),
+            arc_cubic(x1 - r, y1 - r, r, 0, math.pi / 2), ('L', (x0 + r, y1)), arc_cubic(x0 + r, y1 - r, r, math.pi / 2, math.pi),
+            ('L', (x0, y0 + r)), arc_cubic(x0 + r, y0 + r, r, math.pi, 3 * math.pi / 2)]
+    return [[True, (x0 + r, y0), segs]]
+
+
+def state_box(width):
+    """Americana's state route box, width x 20 units: white, a black edge 1 unit wide, its corners 2 round."""
+    edge = rounded_box(0.5, 0.5, width - 0.5, SHIELD_H - 0.5, 2)
+    return width, SHIELD_H, [{'op': 'fill', 'colour': 0xffffff, 'width': 0, 'round': False, 'contours': edge},
+                             {'op': 'stroke', 'colour': 0x000000, 'width': 1, 'round': True, 'contours': edge}]
+
+
+def exit_arrow():
+    """The exit box's arrow in the 32 box: Material Symbols' arrow_outward, white, its outline stroked too."""
+    fill = svg_icon(os.path.join(ICONS_DIR, EXIT_ARROW), 1.0)
+    return 32.0, 32.0, fill + [dict(p, op='stroke', width=EXIT_ARROW_STROKE * 32 / 960, round=True) for p in fill]
+
+
 # ---- output ----
 
 def fmt(v):
@@ -580,7 +655,14 @@ def flit(v):
     return s + 'f' if '.' in s else s
 
 
-def as_svg(box, paths):
+def ink(colour):
+    """A path's colour as baked: (1, 0) for the card's grey, else (0, its own 0xRRGGBB); 'lit' is white."""
+    if colour == 'dim':
+        return 1, 0
+    return 0, 0xffffff if colour == 'lit' else colour
+
+
+def as_svg(w, h, paths):
     body = []
     for p in paths:
         d = []
@@ -591,14 +673,15 @@ def as_svg(box, paths):
                          'C' + ' '.join('%s %s' % (fmt(q[0]), fmt(q[1])) for q in s[1:]))
             if closed:
                 d.append('Z')
-        col = '#ffffff' if p['colour'] == 'lit' else '#7d8389'
+        grey, rgb = ink(p['colour'])
+        col = '#7d8389' if grey else '#%06x' % rgb
         if p['op'] == 'stroke':
             body.append('<path d="%s" fill="none" stroke="%s" stroke-width="%s" stroke-linejoin="%s"/>' %
                         (''.join(d), col, fmt(p['width']), 'round' if p['round'] else 'miter'))
         else:
             body.append('<path d="%s" fill="%s" fill-rule="%s"/>' % (''.join(d), col, 'evenodd' if p['op'] == 'evenodd' else 'nonzero'))
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %s %s" width="128" height="128">%s</svg>\n' % (
-        fmt(box), fmt(box), ''.join(body))
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %s %s" width="%d" height="128">%s</svg>\n' % (
+        fmt(w), fmt(h), round(128 * w / h), ''.join(body))
 
 
 def lane_name(canvas):
@@ -612,17 +695,22 @@ def bake(maneuvers, lanes):
     mc, lc = mdoc.canvases(), ldoc.canvases()
     for name, canvas in MANEUVERS.items():
         size, paths = canvas_paths(mdoc, mc[canvas], {'size': 32})
-        icons.append((name, size, [dict(p, contours=shrink_heads(p['contours'], HEAD_SCALE)) for p in paths]))
+        icons.append((name, size, size, [dict(p, contours=shrink_heads(p['contours'], HEAD_SCALE)) for p in paths]))
     for a in range(ROUNDABOUT_MIN, ROUNDABOUT_MAX + 1, ROUNDABOUT_STEP):
         size, paths = canvas_paths(mdoc, mc['roundabout'], {'size': 32, 'roundabout_angle': a})
-        icons.append(('roundabout_%d' % a, size, [dict(p, contours=shrink_heads(p['contours'], HEAD_SCALE)) for p in paths]))
+        icons.append(('roundabout_%d' % a, size, size, [dict(p, contours=shrink_heads(p['contours'], HEAD_SCALE)) for p in paths]))
     for name, (fname, share) in SVGS.items():
-        icons.append((name, 32.0, svg_icon(os.path.join(ICONS_DIR, fname), share)))
+        icons.append((name, 32.0, 32.0, svg_icon(os.path.join(ICONS_DIR, fname), share)))
     for canvas in sorted(lc):
         if not canvas.startswith('lane '):
             continue
         size, paths = canvas_paths(ldoc, lc[canvas], {'size': 30, 'flipHorizontally': False})
-        icons.append((lane_name(canvas), size, paths))
+        icons.append((lane_name(canvas), size, size, paths))
+    for name, fname in SHIELDS.items():
+        icons.append((name,) + svg_shield(os.path.join(ICONS_DIR, fname)))
+    for name, width in STATE_BOXES.items():
+        icons.append((name,) + state_box(width))
+    icons.append(('exit_arrow',) + exit_arrow())
     return icons
 
 
@@ -631,8 +719,9 @@ HEADER = '''// SPDX-License-Identifier: GPL-3.0-or-later
 /* Made by tools/bake_card_icons.py: do not edit. The HUD turn card's icons
  * (card_icons.h). Mapbox's turn and lane icons (mapbox/navigation-ui-resources,
  * CC0 1.0), their turn arrows' heads drawn at %d %%; OsmAnd's three-way forks
- * and lane changes (GPL-3.0-or-later); Material Symbols' flyover, boat and
- * train (Apache-2.0); Maki's tunnel (CC0 1.0). Sources: icons/README.md. */
+ * and lane changes (GPL-3.0-or-later); Material Symbols' flyover, boat,
+ * train and arrow_outward (Apache-2.0); Maki's tunnel (CC0 1.0); OSM
+ * Americana's route shields (CC0 1.0). Sources: icons/README.md. */
 #include "card_icons.h"
 
 #include <string.h>
@@ -662,14 +751,15 @@ OPS = {'fill': 0, 'evenodd': 1, 'stroke': 2}
 
 def cpp(icons):
     nums, paths, table = [], [], []
-    for name, box, ps in icons:
+    for name, w, h, ps in icons:
         first = len(paths)
         for p in ps:
             n = path_numbers(p['contours'])
-            paths.append('    {%d, %d, %d, %s, %d, %d},' % (OPS[p['op']], 1 if p['colour'] == 'dim' else 0, 1 if p['round'] else 0,
-                                                      flit(p['width']), len(nums), len(n)))
+            grey, rgb = ink(p['colour'])
+            paths.append('    {%d, %d, %d, %s, %d, %d, 0x%06x},' % (OPS[p['op']], grey, 1 if p['round'] else 0, flit(p['width']),
+                                                              len(nums), len(n), rgb))
             nums += n
-        table.append('    {"%s", %s, %d, %d},' % (name, flit(box), first, len(paths) - first))
+        table.append('    {"%s", %s, %s, %d, %d},' % (name, flit(w), flit(h), first, len(paths) - first))
     lines = [HEADER % round(HEAD_SCALE * 100), 'static const float kNums[] = {']
     row = []
     for v in nums:
@@ -700,9 +790,9 @@ def main():
     icons = bake(a.maneuvers, a.lanes)
     if a.svg:
         os.makedirs(a.svg, exist_ok=True)
-        for name, box, paths in icons:
+        for name, w, h, paths in icons:
             with open(os.path.join(a.svg, name + '.svg'), 'w') as f:
-                f.write(as_svg(box, paths))
+                f.write(as_svg(w, h, paths))
         print('%d icons' % len(icons), file=sys.stderr)
         return
     sys.stdout.write(cpp(icons))

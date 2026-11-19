@@ -325,6 +325,7 @@ private:
             t.dist = field(msg, "dist", 16);
             t.road = field(msg, "road", 320);
             t.lanes = field(msg, "lanes", 160);
+            t.marks = field(msg, "marks", 64);
         }
         if (t.arrow != turn_)
             log_info("turn: %s", t.empty() ? "none" : t.arrow.c_str());

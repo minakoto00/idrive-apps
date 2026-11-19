@@ -2,9 +2,11 @@
 // Copyright (C) 2026 minakoto
 /* The HUD turn card's icons (card_icons.cpp, made by
  * tools/bake_card_icons.py from icons/README.md's sources): Mapbox's turn
- * arrows and lanes, and the few Mapbox lacks. Each is paths in a square box
- * of units (32 for a turn, 30 for a lane), y down, drawn right-handed: a
- * left one is its right one mirrored. card_raster.h draws them. */
+ * arrows and lanes, and the few Mapbox lacks; the routes' shields and the
+ * exit box's arrow drawn before the road. Each is paths in a box of units
+ * (32 square for a turn, 30 for a lane, 20 high for a shield), y down,
+ * drawn right-handed: a left one is its right one mirrored. card_raster.h
+ * draws them. */
 #ifndef WOC_CARD_ICONS_H
 #define WOC_CARD_ICONS_H
 
@@ -18,18 +20,20 @@ enum IconOp : uint8_t { kIconFill = 0, kIconFillEvenOdd = 1, kIconStroke = 2 };
 enum IconCommand { kMove = 0, kLine = 1, kCurve = 2, kClose = 3 };
 
 /* One path: filled (non-zero or even-odd) or stroked `width` thick with
- * square ends and round (or mitred) corners; in white or the card's grey. */
+ * square ends and round (or mitred) corners; in the card's grey (the
+ * turn's or the lanes', card_draw.cpp), or else in its own colour. */
 struct IconPath {
     uint8_t op;
     uint8_t grey;
     uint8_t round_join;
     float width;
     uint32_t at, size;   /* its numbers in kIconNumbers */
+    uint32_t rgb;        /* its colour, 0xRRGGBB, when not grey */
 };
 
 struct Icon {
     const char *name;
-    float box;
+    float w, h;          /* its box, in units */
     uint32_t at, size;   /* its paths in kIconPaths, drawn in order */
 };
 

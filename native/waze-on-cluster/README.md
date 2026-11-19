@@ -394,8 +394,12 @@ end. The app reads the turn from BMW's guidance, read-only, and tells it
 (`{"cmd":"turn",...}`) again every 2 s; a turn not told for 5 s goes. The
 card shows only while the HUD map does, and not while the map is hosted.
 While it is on, the map is shorter by **Map height with turn card**, cut
-at its top and bottom, its width kept. The icons are Mapbox's (CC0),
-OsmAnd's (GPL-3.0), Material Symbols' (Apache-2.0) and Maki's (CC0)
+at its top and bottom, its width kept. Before the street the row can show
+the routes' shields and the exit's number, which the app reads in the
+line (`marks`, US forms only): Interstate, US and state routes as OSM
+Americana draws them, and the exit as Google Maps' box, its number and an
+arrow toward the exit. The icons are Mapbox's (CC0), OsmAnd's (GPL-3.0),
+Material Symbols' (Apache-2.0), Maki's (CC0) and OSM Americana's (CC0)
 (`icons/README.md`); the lettering is Noto Sans (OFL-1.1) with Latin
 letters only, so a street's name with other letters is left out and the
 arrow and the distance still show. The app's notes

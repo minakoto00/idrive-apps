@@ -41,12 +41,13 @@ struct Turn {
     std::string dist;    /* "450 m", or empty */
     std::string road;    /* the street's name, or empty */
     std::string lanes;   /* "s*,s+r*,r": each lane's arrows, * on the one to take; or empty */
+    std::string marks;   /* "exit:23B,i:95": the exit's box and the routes' shields before the road, in order (card_draw.h); or empty */
 
     bool empty() const { return arrow.empty(); }
     bool operator==(const Turn &o) const
     {
         return arrow == o.arrow && exit == o.exit && angle == o.angle && side == o.side && dist == o.dist && road == o.road &&
-               lanes == o.lanes;
+               lanes == o.lanes && marks == o.marks;
     }
     bool operator!=(const Turn &o) const { return !(*this == o); }
 };

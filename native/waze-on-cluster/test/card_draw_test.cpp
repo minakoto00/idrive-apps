@@ -258,6 +258,119 @@ static void the_street()
     expect(tb.x0 >= 64 && tb.x1 <= 99, "no room for the distance either: the arrow only");
 }
 
+static Turn marked(const char *arrow, const char *dist, const char *road, const char *marks)
+{
+    Turn t = turn(arrow, dist, road);
+    t.marks = marks;
+    return t;
+}
+
+/* The rightmost column with ink in x0..x1, or -1. */
+static int last_ink(const CardImage &m, int x0, int x1)
+{
+    for (int x = x1; x >= x0; x--)
+        if (ink(m, x, 0, x, (int)m.h - 1))
+            return x;
+    return -1;
+}
+
+/* The marks before the road at 100 %: from the left edge, centred on the
+ * row's middle, 6 apart, the road 10 after the last. A shield is 28 high
+ * (an Interstate's, a US route's 28 wide for a number of two digits, 35 for
+ * three; a state route's box too); the exit is a box 26 high, a white
+ * outline 1.5 px wide, its number and a 16 px arrow inside. */
+static void the_marks()
+{
+    const CardImage i95 = row(marked("right", "450 m", "", "i:95"));
+    int red, blue, white, black, other;
+    colours(i95, 0, 27, 191, 32, 51, &red, &other);
+    colours(i95, 0, 27, 0, 63, 135, &blue, &other);
+    colours(i95, 0, 27, 255, 255, 255, &white, &other);
+    expect(red > 40 && blue > 200 && white > 30, "an Interstate: its red and blue shield, its number and edge white");
+    expect(ink(i95, 0, 8, 27, 35) && !ink(i95, 0, 0, 300, 7) && !ink(i95, 0, 36, 300, 43) && !ink(i95, 28, 0, 300, 43),
+           "28 high in the row's middle, 28 wide at the left edge");
+    const CardImage i495 = row(marked("right", "450 m", "", "i:495"));
+    expect(ink(i495, 28, 8, 34, 35) && !ink(i495, 35, 0, 300, 43), "a number of three digits: the wider shield, 35");
+
+    const CardImage us = row(marked("right", "450 m", "", "us:1"));
+    colours(us, 0, 27, 255, 255, 255, &white, &other);
+    colours(us, 0, 27, 0, 0, 0, &black, &other);
+    expect(white > 250 && black > 40 && !ink(us, 28, 0, 300, 43), "a US route: its white badge, the edge and number black");
+    const CardImage state = row(marked("right", "450 m", "", "state:128"));
+    colours(state, 0, 34, 255, 255, 255, &white, &other);
+    colours(state, 0, 34, 0, 0, 0, &black, &other);
+    expect(white > 400 && black > 60 && ink(state, 0, 8, 34, 35) && !ink(state, 35, 0, 300, 43) && !ink(state, 0, 0, 300, 7),
+           "a state route: a white box with a black edge, 35 wide for three digits");
+
+    /* the exit: its box from the left edge, rows 9..34 */
+    const CardImage exit = row(marked("offramp_right", "0.3 mi", "", "exit:23B"));
+    const int right = last_ink(exit, 0, 300);
+    bool edges = right > 40 && right < 80;
+    for (int y = 12; y <= 31 && edges; y++)
+        edges = alpha(exit, 0, y) >= 250 && px(exit, 0, y)[0] == 255 && alpha(exit, right, y) >= 250 && px(exit, right, y)[2] == 255;
+    expect(edges, "the exit: a box with white sides, from the left edge");
+    expect(!ink(exit, 0, 0, 300, 8) && !ink(exit, 0, 35, 300, 43) && ink(exit, 4, 9, right - 4, 9) && ink(exit, 4, 34, right - 4, 34),
+           "26 high in the row's middle, its top and bottom white");
+    expect(!ink(exit, 3, 12, 4, 31), "an outline only: nothing inside it before the number");
+    expect(ink(exit, 6, 14, right - 20, 29), "its number inside, from 6 in");
+    /* the arrow, 16 square, 3 in from the box's right side */
+    const int a = right - 18, top = 14;
+    expect(ink(exit, a, top, a + 15, top + 15) && ink(exit, a + 11, top + 8, a + 11, top + 8) && !ink(exit, a + 4, top + 8, a + 4, top + 8),
+           "then its arrow, upright on the right: up and to the right, off a right exit");
+    const CardImage exit_left = row(marked("offramp_left", "0.3 mi", "", "exit:23B"));
+    bool same = true;
+    for (int y = 0; y < 44 && same; y++)
+        for (int x = 0; x <= right && same; x++)
+            same = (x >= a && x <= a + 15) || !memcmp(px(exit, x, y), px(exit_left, x, y), 4);
+    expect(same && mirrored(exit_left, exit, a, a + 15), "off a left exit the arrow points up and to the left, the box the same");
+
+    /* the road after the marks */
+    const char *both = "exit:23B,i:95";
+    const CardImage marks = row(marked("offramp_right", "0.3 mi", "", both));
+    const CardImage road = row(marked("offramp_right", "0.3 mi", "I-95 N toward Waltham", both));
+    const int end = last_ink(marks, 0, 300);
+    colours(marks, end - 27, end, 0, 63, 135, &blue, &other);
+    expect(blue > 200 && end - 27 == right + 7 && !ink(marks, right + 1, 0, right + 6, 43), "the exit, then the shield 6 after it");
+    same = true;
+    for (int y = 0; y < 44 && same; y++)
+        for (int x = 0; x <= end && same; x++)
+            same = !memcmp(px(marks, x, y), px(road, x, y), 4);
+    expect(same && ink(road, end + 100, 0, end + 200, 43), "the marks as with no road, the road's text kept after them");
+    /* the shield's right side is at end + 1: the road's text 10 after it, as it is with no marks */
+    const CardImage plain = row(turn("offramp_right", "0.3 mi", "Waltham")), after = row(marked("offramp_right", "0.3 mi", "Waltham", both));
+    bool moved = ink(plain, 0, 0, 150, 43);
+    for (int y = 0; y < 44 && moved; y++)
+        for (int x = 0; x <= 150 && moved; x++)
+            moved = !memcmp(px(plain, x, y), px(after, x + end + 11, y), 4) && (x > end || !ink(after, end + 1, y, end + 10, y));
+    expect(moved, "the road 10 after the last mark");
+    const int group = box(row(turn("offramp_right", "0.3 mi"))).x0;
+
+    /* what has no room is left out */
+    expect(row(marked("right", "", "", both), 1.0f, 92, 44).rgba == row(marked("right", "", "", "i:95"), 1.0f, 92, 44).rgba,
+           "no room for the exit: left out, the shield after it drawn");
+    expect(row(marked("right", "450 m", "Example Street", both), 1.0f, 160, 44).rgba == row(turn("right", "450 m"), 1.0f, 160, 44).rgba,
+           "no room for any mark: the arrow and the distance only");
+    std::string longer;
+    for (int i = 0; i < 12; i++)
+        longer += "Example Street ";
+    const CardImage cut = row(marked("offramp_right", "0.3 mi", longer.c_str(), both));
+    expect(ink(cut, group - 60, 0, group - 17, 43) && !ink(cut, group - 15, 0, group - 1, 43),
+           "a long road after the marks: cut short of the arrow");
+
+    /* what this build cannot draw is left out, the rest kept */
+    expect(row(marked("offramp_right", "0.3 mi", "", "zz:1,exit:23B,shield:5,i:95,i")).rgba == marks.rgba,
+           "a kind this build does not know is left out");
+    expect(row(marked("offramp_right", "0.3 mi", "", "exit:23B,us:x1,state:12345678,i:,i:9 5,exit:23b,i:9\xc3\xa9,i:95")).rgba ==
+               marks.rgba,
+           "so is a label not of 1-7 digits, capitals and hyphens");
+    expect(row(marked("offramp_right", "0.3 mi", "", "zz:1,us:")).rgba == row(turn("offramp_right", "0.3 mi")).rgba,
+           "none it can draw: the row as with no marks");
+
+    const CardImage big = row(marked("right", "", "", "i:95"), 1.5f, 720, 66);
+    expect(ink(big, 0, 12, 41, 53) && !ink(big, 0, 0, 400, 11) && !ink(big, 0, 54, 400, 65) && !ink(big, 42, 0, 400, 65),
+           "at one and a half: a shield 42 high and wide");
+}
+
 static void its_size()
 {
     const Box full = box(row(turn("right"))), half = box(row(turn("right"), 0.5f, 480, 22));
@@ -565,6 +678,7 @@ int main()
     the_row();
     the_distance();
     the_street();
+    the_marks();
     its_size();
     the_lanes();
     the_arrival();

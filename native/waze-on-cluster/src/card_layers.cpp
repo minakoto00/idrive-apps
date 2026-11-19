@@ -104,7 +104,7 @@ void CardLayers::update()
     } else {
         place(&row_, layout_.top);
         place(&lanes_, layout_.lanes);
-        if (stale(&row_, picture_key(layout_.top, scale, {turn_.arrow, turn_.angle, turn_.side, turn_.dist, turn_.road}))) {
+        if (stale(&row_, picture_key(layout_.top, scale, {turn_.arrow, turn_.angle, turn_.side, turn_.dist, turn_.road, turn_.marks}))) {
             CardImage m;
             draw_card_row(turn_, scale, layout_.top.w, layout_.top.h, &m);
             show(&row_, std::move(m));

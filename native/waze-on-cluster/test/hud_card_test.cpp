@@ -98,6 +98,25 @@ static void the_settings()
     expect(set({{"on", "1"}, {"hud_width_pct", "60"}}, &t, &why) == CardSet::Same && t.pct == before.pct, "no key of the cards: the same");
 }
 
+/* A turn is the same only with the same marks before its road (the exit's
+ * box and the routes' shields), so new marks draw the row again. */
+static void the_marks()
+{
+    Turn a;
+    a.arrow = "offramp_right";
+    a.dist = "0.3 mi";
+    a.road = "I-95 N toward Waltham";
+    Turn b = a;
+    expect(a == b && !(a != b), "the same turn is the same");
+    b.marks = "exit:23B,i:95";
+    expect(a != b && !(a == b), "marks told where there were none: another turn");
+    Turn c = b;
+    c.marks = "exit:23B,i:93";
+    expect(b != c, "other marks: another turn");
+    c.marks = b.marks;
+    expect(b == c, "the same marks again: the same turn");
+}
+
 int main()
 {
     const CardRect map{160, 84, 480, 212};
@@ -148,6 +167,7 @@ int main()
 
     the_arrival();
     the_settings();
+    the_marks();
     if (failures)
         return 1;
     printf("hud_card_test: ok\n");

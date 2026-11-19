@@ -8,9 +8,22 @@
  * lettering, cut with an ellipsis short of the arrow), and at the right
  * end the arrow in a 36 px square, then the distance (28 px digits, its
  * unit 26 px), all centred on the row's middle. What has no room is left
- * out: first the name, then the distance. A name with a letter the
- * lettering lacks (hud_card_font.h), or that is not UTF-8, is left out whole,
- * never drawn in part.
+ * out: first the name, then the marks, then the distance. A name with a
+ * letter the lettering lacks (hud_card_font.h), or that is not UTF-8, is left
+ * out whole, never drawn in part.
+ *
+ * The marks the app reads in the street's line (Turn::marks,
+ * "exit:23B,i:95", kind:label each, a label 1-7 of 0-9, A-Z and "-") come
+ * first, from the left edge in their order, 6 apart, and the name 10 after
+ * the last. An Interstate (i), a US route (us) and a state route (state)
+ * are OSM Americana's shields, 28 high, the number as large as fits inside;
+ * the exit (exit) is Google Maps' exit box, a white outline 26 high, the
+ * number (18 px) and an arrow up and toward the exit, to the left when the
+ * turn's arrow name ends in _left. A label's digits are the digits'
+ * lettering, its letters the text's. A mark is drawn only if it has room
+ * before the arrow, and the name gets what is left; a kind this build does
+ * not know, or a label it cannot draw, is left out. A US or state route's
+ * edge and number are black, which a HUD shows as gaps in its white.
  *
  * The arrows are icons (card_pick.h), white, with the road not taken and a
  * roundabout's ring grey; keeping to a side is the card's own Y, and an
