@@ -8,7 +8,8 @@
  *   node tools/test_profiles.js
  */
 const assert = require('assert');
-const { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD } = require('../src/profile_sync.js');
+const { monotonicMs } = require('../src/clock.js');
+const { ProfileSync, sessionReader, anyOwnSettings, IFACE, INSTANCE, FIELD } = require('../src/profile_sync.js');
 const { RenderLink } = require('../src/render_link.js');
 const { WazeClusterControl, renderCommands } = require('../src/waze_cluster_control.js');
 const { testDir, sleep, until, FakeRender, FakePatch } = require('./fakes.js');
@@ -84,6 +85,42 @@ async function main() {
     await patch.listen();
 
     /* ---- the reader ---- */
+    await check('the profile proxy refused past the grace while a driver has own settings: patchd is never told "no profile"; the driver, once it is there', async () => {
+        const opts = { buildFails: true };
+        const own = Object.assign({}, patch.map, { hud: 1, hud_card: 1 });
+        Object.assign(patch, { own: { driverA: own }, current: 'driverA', active: 'driverA', shared: patch.map, map: own });
+        const read = sessionReader(builders(() => 'driverA', opts), quiet(), { retryMs: 20, retryMaxMs: 20, lateRetryMs: 20, graceMs: 0,
+            anyOwn: () => anyOwnSettings(PSOCK) });
+        const s = new ProfileSync({ readProfile: read, patchPath: PSOCK, renderPath: `${dir}/missing.sock`, pollMs: 5, readRetryMs: 5, log: quiet() });
+        s.start();
+        await sleep(300);
+        assert.strictEqual(patch.count('profile'), 0, JSON.stringify(patch.received));
+        assert.strictEqual(patch.map, own, 'the driver\'s own settings stay in effect');
+        opts.buildFails = false;
+        await until('the driver told', () => s.profile === 'driverA');
+        assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'profile').map((m) => m.id), ['driverA']);
+        s.stop();
+    });
+    await check('the profile proxy refused past the grace: none when patchd says no driver has own settings, not while patchd cannot say', async () => {
+        const reader = (p) => sessionReader(builders(() => 'driverA', { buildFails: true }), quiet(), { retryMs: 10, retryMaxMs: 10, lateRetryMs: 10, graceMs: 0,
+            anyOwn: () => anyOwnSettings(p) });
+        const unasked = sessionReader(builders(() => 'driverA', { buildFails: true }), quiet(), { graceMs: 0 });
+        await assert.rejects(unasked(), /no interface configuration/, 'patchd asked without being told to');
+        const away = reader(`${dir}/nobody.sock`);
+        for (let i = 0; i < 3; i++) {
+            await assert.rejects(away());
+            await sleep(15);
+        }
+        Object.assign(patch, { own: {}, current: undefined, active: null, map: patch.shared, shared: null });
+        patch.received.length = 0;
+        const s = new ProfileSync({ readProfile: reader(PSOCK), patchPath: PSOCK, renderPath: `${dir}/missing.sock`, pollMs: 5, log: quiet() });
+        s.start();
+        await until('none told', () => s.profile === null);
+        assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'profile').map((m) => m.id), [null]);
+        s.stop();
+        patch.current = undefined;
+        patch.received.length = 0;
+    });
     await check('the reader: the field\'s id, read-only through the typed SessionManager proxy', async () => {
         let v = 'a1b2c3d4-0000-4000-8000-000000000001';
         const b = builders(() => v);
@@ -172,12 +209,26 @@ async function main() {
         for (const opts of [{ buildFails: true }, { noField: true }]) {
             const log = quiet();
             const b = builders(() => 'A', opts);
-            const read = sessionReader(b, log);
+            const read = sessionReader(b, log, { graceMs: 0, anyOwn: () => Promise.resolve(false) });
             assert.strictEqual(await read(), null);
             assert.strictEqual(await read(), null);
             assert.strictEqual(b.built.length, 1, 'not built again');
             assert(log.lines.some((l) => /^warn: driver profiles: .*; the map settings are shared$/.test(l)), log.lines.join('\n'));
         }
+    });
+    await check('the reader: a proxy refused as the car starts is set up again later; refused past the grace: none for good', async () => {
+        const opts = { buildFails: true };
+        const read = sessionReader(builders(() => 'driverA', opts), quiet(), { retryMs: 20, retryMaxMs: 20, graceMs: 5000 });
+        await assert.rejects(read(), /no interface configuration/);
+        await sleep(30);
+        await assert.rejects(read(), /no interface configuration/);
+        opts.buildFails = false;
+        await sleep(30);
+        assert.strictEqual(await read(), 'driverA');
+        const never = sessionReader(builders(() => 'driverA', { buildFails: true }), quiet(), { retryMs: 20, retryMaxMs: 20, graceMs: 30, anyOwn: () => Promise.resolve(false) });
+        await assert.rejects(never());
+        await sleep(50);
+        assert.strictEqual(await never(), null);
     });
     await check('the reader: a read that fails is rejected (nothing changes)', async () => {
         const read = sessionReader(builders(() => 'A', { readFails: true }), quiet());
@@ -725,7 +776,7 @@ async function main() {
         patch.profileMute = true;
         who = 'driverB';
         sync5._poll();
-        await until('no answer, backing off', () => sync5._retryAt > Date.now() + 5000 && sync5.profile === undefined);
+        await until('no answer, backing off', () => sync5._retryAt > monotonicMs() + 5000 && sync5.profile === undefined);
         patch.profileMute = false;
         const asked = patch.count('profile');
         sync5.load();

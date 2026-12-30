@@ -119,12 +119,26 @@ async function main() {
         for (const opts of [{ buildFails: true }, { noField: true }]) {
             const log = quiet();
             const b = builders(() => mode('SPORT'), opts);
-            const reader = driveModeReader(b, log);
+            const reader = driveModeReader(b, log, { graceMs: 0 });
             assert.strictEqual(await reader.read(), null);
             assert.strictEqual(await reader.read(), null);
             assert.strictEqual(b.built.length, 1, 'not built again');
             assert.strictEqual(log.lines.filter((l) => /^warn: driving mode: .*; the HUD map stays shown in every mode$/.test(l)).length, 1, log.lines.join('\n'));
         }
+    });
+    await check('the reader: a proxy refused as the car starts is built again; then the mode, and its notifications', async () => {
+        const opts = { buildFails: true };
+        const b = builders(() => mode('SPORT'), opts);
+        const reader = driveModeReader(b, quiet(), { retryMs: 20 });
+        const seen = [];
+        reader.onChange((m) => seen.push(m));
+        await assert.rejects(reader.read(), /no interface configuration/);
+        await assert.rejects(reader.read(), /set up again later/);
+        opts.buildFails = false;
+        await sleep(30);
+        assert.strictEqual(await reader.read(), 'SPORT');
+        b.notify(mode('COMFORT'));
+        assert.deepStrictEqual(seen, ['COMFORT']);
     });
     await check('the reader: a read that fails, or gives no mode, is rejected (nothing changes)', async () => {
         await assert.rejects(driveModeReader(builders(() => mode('SPORT'), { readFails: true }), quiet()).read());

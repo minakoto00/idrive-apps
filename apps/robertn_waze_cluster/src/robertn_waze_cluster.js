@@ -12,6 +12,7 @@ const i18n = require('./i18n.js');
 const { WazeClusterControl, SHOWN_ON, SHOWN_ON_ID8, MAP_COLOURS, TURN_CARD_MODES } = require('./waze_cluster_control.js');
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { MAIN, LOGS, HINTS } = require('./previews.js');
+const { monotonicMs } = require('./clock.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { DriveModeSync, driveModeReader } = require('./drive_mode.js');
 const { RenderLink } = require('./render_link.js');
@@ -80,6 +81,10 @@ const ROW_CHARS = 90;
 const PRESS_DEDUPE_MS = 400;
 const HIDE_SETTLE_MS = 800;
 const LANG_INIT_WAIT_MS = 150;
+/* a screen that comes after the app's start is looked for this often, this long, a step that failed tried again after SCREEN_RETRY_MS */
+const SCREEN_POLL_MS = 500;
+const SCREEN_WAIT_MS = 120000;
+const SCREEN_RETRY_MS = 5000;
 /* The HMI's context, by the instance of the CID. */
 const HMI_CONTEXT = ['de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID'];
 const HMI_CONTEXT_ID8 = ['de.bmw.infotainment.hmi.hmicontext2.HMIContext2', '1'];
@@ -105,6 +110,8 @@ class WazeClusterApp extends OnlineApp {
         this._rhmiReady = false;
         this._components = {};
         this._actionById = {};
+        this._bound = 0;            /* listeners bound by _on */
+        this._bindStep = 0;
         this._lastPress = {};
         this._focus = { name: SHOW_ON_NAME };
         this._logsFocus = CAPTURE_NAME;
@@ -115,6 +122,9 @@ class WazeClusterApp extends OnlineApp {
         this._hideTimer = null;
         this._qr = { url: undefined, file: null, next: Date.now(), chain: Promise.resolve() };
         this._sawForeground = false;
+        this._screen = null;        /* the wait for a screen or a tile that was not there at the start (_awaitScreen) */
+        this._settingUp = true;     /* until the page is set up for the first time or _awaitScreen takes over */
+        this._tilePressed = null;   /* a tile pressed meanwhile */
         this._shutdownPromise = null;
         this._control = new WazeClusterControl({ log: logger });
         this._control.on('change', () => this._render());
@@ -175,6 +185,7 @@ class WazeClusterApp extends OnlineApp {
     _appInitialized() {
         const pkg = this._packageJson || this.packageJson || {};
         logger.info(`robertn_waze_cluster ${this.getAppId()} v${pkg.version} starting`);
+        this._noteStart(`start ${this._startReason()}, ${Math.round(os.uptime())} s after the head unit's, ${this.rhmiApplication ? 'the screen there' : 'no screen yet'}`);
         this._profiles.start();
         /* iDrive 8's page has no Hide HUD map in Sport mode, no Turn card and no Arrival on HUD */
         if (!this._id8()) {
@@ -183,12 +194,17 @@ class WazeClusterApp extends OnlineApp {
         }
         if (!this.rhmiApplication) {
             logger.info('no RhmiApplication for this start reason; initializing without a screen');
+            this._awaitScreen(this._startTile());
             return this.initialized();
         }
         const foregroundStart = this._startedForeground();
         const langReady = this._setupLanguage();
-        return this._setupRhmi(langReady)
+        return Promise.resolve().then(() => this._setupRhmi(langReady))
             .then(() => this._registerEntryPoints())
+            .catch((err) => {
+                logger.warn(`page not set up: ${err && err.message}`);
+                this._awaitScreen();
+            })
             .then(() => {
                 // A foreground start declares itself ACTIVE before initialized()
                 // reports the first app status, so the manager keeps it running.
@@ -197,27 +213,101 @@ class WazeClusterApp extends OnlineApp {
                 }
                 return this.initialized();
             })
+            .catch((err) => {
+                this._settingUp = false;   /* a later press still opens the page */
+                throw err;
+            })
             .then(() => {
                 if (foregroundStart) {
                     this._sawForeground = true;
                     this._setVisible(true);
                 }
-                const lastUuid = this.getLastExecutedEntryPointUuid &&
-                    this.getLastExecutedEntryPointUuid();
-                return lastUuid ? this._onEntryPointExecute(lastUuid) : undefined;
+                const uuid = this._startTile();
+                this._settingUp = false;
+                return uuid ? this._onEntryPointExecute(uuid) : undefined;
             });
+    }
+
+    /* The entry point to open once the page is set up: the tile pressed
+     * meanwhile, else the last one executed, but not when the head unit
+     * started the app by itself: nothing opens over the driver's screen. */
+    _startTile() {
+        const itself = ['AUTOSTART', 'CONFIG_STATE'].includes(this._startReason());
+        return this._tilePressed || (!itself && this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid()) || null;
+    }
+
+    /* A line of the start for the app's log and the render's, which Save logs collects. */
+    _noteStart(text) {
+        logger.info(text);
+        if (!this._id8()) {
+            this._link.note(text);
+        }
+    }
+
+    /* Started with the car, the app can be there before its screen, or before
+     * its tile is handed over: the page is set up as soon as both are, looked
+     * for from now for SCREEN_WAIT_MS, and again from each press of the tile,
+     * which opens the page once it is set up. */
+    _awaitScreen(tile) {
+        const s = this._screen = this._screen || { since: monotonicMs(), late: !this.rhmiApplication, lang: null, setUp: null, tried: -Infinity };
+        this._settingUp = false;
+        s.tile = tile || s.tile;
+        s.until = monotonicMs() + SCREEN_WAIT_MS;
+        clearInterval(s.timer);
+        s.timer = setInterval(() => (monotonicMs() < s.until ? this._setUpLate() : clearInterval(s.timer)), SCREEN_POLL_MS);
+        this._setUpLate(!!tile);
+    }
+
+    /* now: at once, not SCREEN_RETRY_MS after a step that failed. */
+    _setUpLate(now) {
+        const s = this._screen;
+        if (!s || s.setUp || !this.rhmiApplication || this._shutdownPromise || (!now && monotonicMs() - s.tried < SCREEN_RETRY_MS)) {
+            return;
+        }
+        if (s.late) {
+            s.late = false;
+            this._noteStart(`the screen came ${Math.round((monotonicMs() - s.since) / 1000)} s after the start`);
+        }
+        s.lang = s.lang || this._setupLanguage();
+        s.setUp = Promise.resolve()
+            .then(() => this._setupRhmi(s.lang))
+            .then(() => this._registerEntryPoints())
+            .then(() => {
+                clearInterval(s.timer);
+                this._screen = null;
+                return s.tile ? this._onEntryPointExecute(s.tile) : undefined;
+            })
+            .catch((err) => {
+                s.setUp = null;
+                s.tried = monotonicMs();
+                logger.warn(`page not set up: ${err && err.message}`);
+            });
+    }
+
+    _startReason() {
+        const data = this.getVisibilityData && this.getVisibilityData();
+        return String((data && data.reason) || this.startReason);
     }
 
     _startedForeground() {
         const FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK',
             'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
-        const data = this.getVisibilityData && this.getVisibilityData();
-        const reason = (data && data.reason) || this.startReason;
-        return FOREGROUND_REASONS.includes(reason);
+        return FOREGROUND_REASONS.includes(this._startReason());
+    }
+
+    /* target.on(event, fn) for _setupRhmi, whose calls come in the same
+     * order each time: a set-up tried again after one that failed part of
+     * the way binds only the rest. */
+    _on(target, event, fn) {
+        if (this._bindStep++ >= this._bound) {
+            target.on(event, fn);
+            this._bound++;
+        }
     }
 
     /* ---- RHMI ---- */
     _setupRhmi(langReady) {
+        this._bindStep = 0;
         const rhmi = this.rhmiApplication;
         this._state = rhmi.getByName(STATE_NAME);
         this._logsState = rhmi.getByName(LOGS_STATE);
@@ -283,7 +373,7 @@ class WazeClusterApp extends OnlineApp {
             [CP_TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_COLOURS_NAME, MAP_COLOURS, (v) => this._control.setMapColours(v)]]
             .filter(([name]) => name !== CP_TURN_CARD_NAME || !this._id8())
-            .forEach(([name, values, set]) => this._components[name].on('action', (ev) => this._action(name, () => {
+            .forEach(([name, values, set]) => this._on(this._components[name], 'action', (ev) => this._action(name, () => {
                 delete this._written[`cell:${name}:SelectedItem`];
                 set(values[ev && ev.row]);
                 this._render();
@@ -293,7 +383,7 @@ class WazeClusterApp extends OnlineApp {
         [[TURN_CARD_SIZE_NAME, (step) => this._control.setTurnCardSizeStep(step)], [HUD_SIZE_NAME, (step) => this._control.setHudSizeStep(step)], [AA_ZOOM_NAME, (step) => this._control.setZoomStep(step)],
             [HUD_CARD_SIZE_NAME, (step) => this._control.setHudCardSizeStep(step)], [HUD_CARD_CROP_NAME, (step) => this._control.setHudCardCropStep(step)]]
             .filter(([name]) => ![TURN_CARD_SIZE_NAME, HUD_CARD_SIZE_NAME, HUD_CARD_CROP_NAME].includes(name) || !this._id8())
-            .forEach(([name, set]) => this._components[name].on('changed', (step) => {
+            .forEach(([name, set]) => this._on(this._components[name], 'changed', (step) => {
                 if (step !== this._lastValue(`cell:${name}:0:Value`)) {
                     logger.info(`SLIDER ${name} ${step}`);
                     delete this._written[`cell:${name}:0:Value`];
@@ -330,13 +420,13 @@ class WazeClusterApp extends OnlineApp {
         }
         // Presses also arrive as the application's raw 'userEvent'; both paths
         // land in _press, which keeps a press delivered twice to one.
-        rhmi.on('userEvent', (ev) => {
+        this._on(rhmi, 'userEvent', (ev) => {
             const entry = ev && ev.eventType === 'ACTION' && this._actionById[Number(ev.sourceId)];
             if (entry) {
                 this._press(entry.name, entry.handler);
             }
         });
-        rhmi.on('applicationStackChanged', (stack) => {
+        this._on(rhmi, 'applicationStackChanged', (stack) => {
             // The app holds the foreground while the stack has a ROOT_APP slot;
             // the empty stack seen during startup is ignored.
             const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
@@ -350,15 +440,15 @@ class WazeClusterApp extends OnlineApp {
                 this._setVisible(false);
             }
         });
-        rhmi.on('restoreHmi', () => {
+        this._on(rhmi, 'restoreHmi', () => {
             logger.info('RESTORE_HMI: re-pushing page content');
             this._written = {};
             this._qr.url = undefined;
             this._render();
             this._renderLogs();
         });
-        this._state.on('visible', (event) => this._pageVisible('main', isTrue(event && event.visible)));
-        this._logsState.on('visible', (event) => this._pageVisible('logs', isTrue(event && event.visible)));
+        this._on(this._state, 'visible', (event) => this._pageVisible('main', isTrue(event && event.visible)));
+        this._on(this._logsState, 'visible', (event) => this._pageVisible('logs', isTrue(event && event.visible)));
         this._removeStaleQr();
         const waitLang = Promise.race([langReady, new Promise((resolve) => {
             setTimeout(resolve, LANG_INIT_WAIT_MS).unref();
@@ -399,7 +489,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _bindFocus(names, show) {
-        names.forEach((name) => this._components[name].on('focus', ({ row, value }) => {
+        names.forEach((name) => this._on(this._components[name], 'focus', ({ row, value }) => {
             // Only value lists signal focus by row. Other controls also send
             // row 0 while the HMI lays out the page, even when hidden.
             if (this._lastValue(`visible:${name}`) === false) return;
@@ -422,7 +512,7 @@ class WazeClusterApp extends OnlineApp {
             this._actionById[Number(id)] = { name, handler };
         }
         logger.info(`BIND OK: ${name} (id ${id})`);
-        comp.on('action', () => this._press(name, handler));
+        this._on(comp, 'action', () => this._press(name, handler));
     }
 
     _press(name, handler) {
@@ -464,6 +554,14 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _onEntryPointExecute(uuid) {
+        if (this._settingUp && !this._screen) {
+            this._tilePressed = uuid || this._tilePressed;
+            return Promise.resolve();
+        }
+        if (this._screen && uuid) {
+            this._awaitScreen(uuid);
+            return Promise.resolve();
+        }
         if (this._shutdownPromise || !this.rhmiApplication || !uuid) {
             return Promise.resolve();
         }
@@ -967,6 +1065,7 @@ class WazeClusterApp extends OnlineApp {
         }
         logger.info(`robertn_waze_cluster shutdown: ${JSON.stringify(reason)}`);
         clearTimeout(this._hideTimer);
+        if (this._screen) clearInterval(this._screen.timer);
         this._control.close();
         this._logs.close();
         clearTimeout(this._openTimer);
@@ -986,4 +1085,5 @@ const app = new WazeClusterApp();
 app.start().catch((err) => {
     /* Stays resident so the manager can stop or restart it. */
     logger.error(`robertn_waze_cluster failed to start: ${err && err.message}`);
+    app._noteStart('the app\'s start failed');
 });

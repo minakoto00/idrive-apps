@@ -54,12 +54,15 @@
  * connection made in the same moment as the other's close can reach the
  * render first and be turned away as a second owner. With neither in use,
  * nothing is read or told and no connection kept until the page's status
- * says otherwise or recheck() (another driver profile's settings may be in
- * effect).
+ * says otherwise, recheck() (another driver profile's settings may be in
+ * effect), or a look at the render's status finds one in use: after LOOK_MS,
+ * then less often, up to every LOOK_MAX_MS.
  */
 'use strict';
 
+const { monotonicMs } = require('./clock.js');
 const { within } = require('./profile_sync.js');
+const { lazyProxy } = require('./typed_proxy.js');
 const { cardOf } = require('./turn_decode.js');
 const { etaOf } = require('./eta_decode.js');
 const { toSystem } = require('./units.js');
@@ -97,9 +100,9 @@ const STALE_MS = 90000;
 const HANDOVER_MS = 300;
 /* after pageOpening() the background connection waits this long for the page to open */
 const PAGE_WAIT_MS = 2000;
-/* a proxy that failed to start: set up again after this, then less often */
-const SETUP_RETRY_MS = 10000;
-const SETUP_RETRY_MAX_MS = 300000;
+/* with neither part in use, whether one is now is looked at after this, then less often */
+const LOOK_MS = 30000;
+const LOOK_MAX_MS = 300000;
 
 /* The request: one view from the car's position, six events: the
  * manoeuvres, lane guidings, keep-left/right and destinations (the one
@@ -124,50 +127,6 @@ function callOf(proxy) {
     return null;
 }
 
-/* A typed proxy set up when first asked for: get() -> Promise<proxy | null>,
- * null for good when the head unit has no such proxy or usable(proxy) says
- * no (missing(why) is then called once); rejected while it cannot be set
- * up, which is tried again after retryMs, then less often. */
-function lazyProxy(someipBuilders, iface, usable, missing, o) {
-    let retryMs = o.retryMs || SETUP_RETRY_MS;
-    const retryMax = o.retryMaxMs || SETUP_RETRY_MAX_MS;
-    let proxy = null;
-    let none = false;
-    let starting = null;
-    let retryAt = 0;
-    const noProxy = (why) => {
-        none = true;
-        missing(why);
-        return null;
-    };
-    return () => {
-        if (proxy || none) {
-            return Promise.resolve(proxy);
-        }
-        if (starting) {
-            return starting;
-        }
-        if (Date.now() < retryAt) {
-            return Promise.reject(new Error(`${iface} proxy: set up again later`));
-        }
-        starting = within(Promise.resolve()
-            .then(() => someipBuilders.buildTypedProxy(iface, INSTANCE))
-            .then((p) => (usable(p) ? p.init().then(() => p) : noProxy('nothing to read it with')),
-                (e) => noProxy(`no ${iface} proxy (${e && e.message})`)), o.setupMs, `${iface} proxy`)
-            .then((p) => {
-                starting = null;
-                proxy = p;
-                return p;
-            }, (e) => {
-                starting = null;
-                retryAt = Date.now() + retryMs;
-                retryMs = Math.min(retryMs * 2, retryMax);
-                throw e;
-            });
-        return starting;
-    };
-}
-
 /* The notes for the drive log: note(text) keeps one, takeNotes() -> the
  * ones since the last call. */
 function noteBox() {
@@ -181,6 +140,14 @@ function noteBox() {
         return taken;
     };
     return { note, takeNotes };
+}
+
+/* A reader's proxies (typed_proxy.js): setUp(iface, usable, missing) ->
+ * get(), a build refused while the head unit starts said in a note. */
+function setups(someipBuilders, o, readMs, note) {
+    return (iface, usable, missing) => lazyProxy(someipBuilders, iface, INSTANCE, { usable, missing, setupMs: readMs * 4,
+        retryMs: o.retryMs, retryMaxMs: o.retryMaxMs, graceMs: o.graceMs,
+        refused: () => note(`${iface.split('.').pop()} refused at first; tried again`) });
 }
 
 /* The card as one note: its arrow, a roundabout's exit and angle, the
@@ -198,26 +165,25 @@ function cardNote(card, held) {
  * card the turn card's fields (turn_decode.js) or null with no turn, none
  * only without the guidance list, for good; rejected when the read gives
  * nothing to go by. takeNotes() -> the notes since the last call.
- * options: readMs, retryMs, retryMaxMs, lanesWaitMs, lanesHoldMs. */
+ * options: readMs, retryMs, retryMaxMs, graceMs, lanesWaitMs, lanesHoldMs. */
 function turnReader(someipBuilders, log, options) {
     const o = options || {};
     const readMs = o.readMs || READ_MS;
     const holdMs = o.lanesHoldMs || LANES_HOLD_MS;
-    const setup = { retryMs: o.retryMs, retryMaxMs: o.retryMaxMs, setupMs: readMs * 4 };
     const { note, takeNotes } = noteBox();
-    const events = lazyProxy(someipBuilders, EVENTS_IFACE, (p) => !!callOf(p),
-        (why) => log.warn(`turn card: ${why}; no turn card on this head unit`), setup);
+    const setUp = setups(someipBuilders, o, readMs, note);
+    const events = setUp(EVENTS_IFACE, (p) => !!callOf(p), (why) => log.warn(`turn card: ${why}; no turn card on this head unit`));
     const lanesUsable = (p) => !!p && !!p[LANES_FIELD] && typeof p[LANES_FIELD].getValue === 'function';
     const laneOptions = { readMs, lanesWaitMs: o.lanesWaitMs };
     let guidanceProxy = null;
     let phoneProxy = null;
     const guidance = fieldSource('lanes guidance', LANES_FIELD, () => guidanceProxy(), note, laneOptions);
     const phone = fieldSource('lanes phone', LANES_FIELD, () => phoneProxy(), note, laneOptions);
-    guidanceProxy = lazyProxy(someipBuilders, LANES_IFACE, lanesUsable, (why) => {
+    guidanceProxy = setUp(LANES_IFACE, lanesUsable, (why) => {
         log.info(`turn card: no lanes (${why}); turns are shown without them`);
         guidance.missing(why);
-    }, setup);
-    phoneProxy = lazyProxy(someipBuilders, PHONE_LANES_IFACE, lanesUsable, (why) => phone.missing(why), setup);
+    });
+    phoneProxy = setUp(PHONE_LANES_IFACE, lanesUsable, (why) => phone.missing(why));
 
     /* the lanes last read, for the turn they came with: { key, value, at } */
     let held = null;
@@ -227,10 +193,10 @@ function turnReader(someipBuilders, log, options) {
     const lanesFor = (bare, got) => {
         const key = bare ? [bare.arrow, bare.exit, bare.angle, bare.road, bare.marks].join('|') : '';
         if (got.ok) {
-            held = { key, value: got.value, at: Date.now() };
+            held = { key, value: got.value, at: monotonicMs() };
             return { value: got.value, held: false };
         }
-        if (held && held.key === key && Date.now() - held.at <= holdMs) {
+        if (held && held.key === key && monotonicMs() - held.at <= holdMs) {
             return { value: held.value, held: true };
         }
         return { value: undefined, held: false };
@@ -295,26 +261,27 @@ function placeless(v) {
 
 /* A reader of the trip: read() -> Promise<{ trip } | { none: true }>, trip
  * { waypoints, finalDestinationInfo } as read (etaOf's values), BMW's
- * finalDestinationInfo read only when the phone's waypoints hold no trip;
+ * finalDestinationInfo read only when the phone's waypoints hold no trip or
+ * the head unit, still starting, refuses their proxy;
  * none only with neither field on the head unit, for good; rejected when
  * the read that decides fails. takeNotes() -> the notes since the last
- * call. options: readMs, retryMs, retryMaxMs, lanesWaitMs, noteEveryMs. */
+ * call. options: readMs, retryMs, retryMaxMs, graceMs, lanesWaitMs, noteEveryMs. */
 function etaReader(someipBuilders, log, options) {
     const o = options || {};
     const readMs = o.readMs || READ_MS;
-    const setup = { retryMs: o.retryMs, retryMaxMs: o.retryMaxMs, setupMs: readMs * 4 };
     const { note, takeNotes } = noteBox();
+    const setUp = setups(someipBuilders, o, readMs, note);
     const fieldOptions = { readMs, lanesWaitMs: o.lanesWaitMs, noteEveryMs: o.noteEveryMs || TRIP_NOTE_MS, shown: placeless };
     const has = (field) => (p) => !!p && !!p[field] && typeof p[field].getValue === 'function';
     let phoneProxy = null;
     let guidanceProxy = null;
     const waypoints = fieldSource('waypoints', WAYPOINTS_FIELD, () => phoneProxy(), note, fieldOptions);
     const final = fieldSource('final destination', FINAL_FIELD, () => guidanceProxy(), note, fieldOptions);
-    phoneProxy = lazyProxy(someipBuilders, PHONE_LANES_IFACE, has(WAYPOINTS_FIELD), (why) => waypoints.missing(why), setup);
-    guidanceProxy = lazyProxy(someipBuilders, LANES_IFACE, has(FINAL_FIELD), (why) => final.missing(why), setup);
+    phoneProxy = setUp(PHONE_LANES_IFACE, has(WAYPOINTS_FIELD), (why) => waypoints.missing(why));
+    guidanceProxy = setUp(LANES_IFACE, has(FINAL_FIELD), (why) => final.missing(why));
     let gone = false;
     const read = () => waypoints.read().then((w) => {
-        if (!w.ok && !w.none) {
+        if (!w.ok && !w.none && !w.refused) {
             throw new Error(`${WAYPOINTS_FIELD} not read`);
         }
         if (w.ok && etaOf({ waypoints: w.value }, 0, null)) {
@@ -328,7 +295,7 @@ function etaReader(someipBuilders, log, options) {
                 }
                 return { none: true };
             }
-            if (!f.ok && !f.none) {
+            if (!f.ok && (!f.none || w.refused)) {
                 throw new Error(`${FINAL_FIELD} not read`);
             }
             return { trip: { waypoints: w.value, finalDestinationInfo: f.value } };
@@ -357,7 +324,8 @@ class TurnGuideSync {
     /* options: control (the page's WazeClusterControl), link (the app's
      * RenderLink), log, reader (a turnReader), etaReader (an etaReader),
      * changed (called when available() changes), pollMs, idleMs,
-     * resendMs, staleMs, failWaitMs, failLongWaitMs, handoverMs. */
+     * resendMs, staleMs, failWaitMs, failLongWaitMs, handoverMs, lookMs,
+     * lookMaxMs. */
     constructor(options) {
         const o = options || {};
         this._control = o.control || null;
@@ -371,7 +339,10 @@ class TurnGuideSync {
         this._failWaitMs = o.failWaitMs || FAIL_WAIT_MS;
         this._failLongWaitMs = o.failLongWaitMs || FAIL_LONG_WAIT_MS;
         this._handoverMs = o.handoverMs || HANDOVER_MS;
-        this._holdUntil = 0;       /* no background connection before this */
+        this._firstLookMs = o.lookMs || LOOK_MS;
+        this._lookMaxMs = o.lookMaxMs || LOOK_MAX_MS;
+        this._lookMs = this._firstLookMs;   /* from a look that found no part in use to the next */
+        this._lookAt = 0;
         this._pageWas = false;     /* the page was open at the last look */
         this._inUse = undefined;   /* a part in use, as last seen; undefined: not known */
         /* each part with a reader: none (the head unit has nothing to read
@@ -417,21 +388,21 @@ class TurnGuideSync {
      * it: whether a part is in use is looked at again. */
     recheck() {
         this._inUse = undefined;
+        this._lookMs = this._firstLookMs;
         this.follow();
     }
 
     /* The page is about to connect to the render: the socket is its own.
-     * True when the background connection was open: the page then connects
+     * True when the background connection was open, or a moment ago: the page then connects
      * HANDOVER_MS later, once the render has seen this one close. */
     pageOpening() {
-        const was = !!this._link && this._link.isOpen();
+        const was = !!this._link && this._link.held(this._handoverMs);
         if (this._link) {
-            this._link.close();
+            this._link.yieldFor(PAGE_WAIT_MS);
         }
         this._parts.forEach((p) => {
             p.sent = null;
         });
-        this._holdUntil = Date.now() + PAGE_WAIT_MS;
         return was;
     }
 
@@ -452,7 +423,8 @@ class TurnGuideSync {
     /* The connection to tell through, { send, name, miles, using }, using
      * the parts in use with the HUD map showing, or null: none with a
      * status yet, or no part in use. Opens and closes the background
-     * connection as due. */
+     * connection as due: with no part in use only for a look, or to use the
+     * status of a connection made for something else. */
     _channel() {
         const c = this._control;
         const page = this._pageOpen();
@@ -460,16 +432,16 @@ class TurnGuideSync {
         let status = null;
         let send = null;
         if (this._pageWas && !page) {
-            this._holdUntil = Date.now() + this._handoverMs;   /* the page just closed */
+            this._link.yieldFor(this._handoverMs);   /* the page just closed */
         }
         this._pageWas = page;
         if (page) {
-            this._link.close();
+            this._link.yieldFor(PAGE_WAIT_MS);
             if (c.render.connected() && c.renderStatus) {
                 status = c.renderStatus;
                 send = (m) => c.render.send(m);
             }
-        } else if (!live.length || this._inUse === false || Date.now() < this._holdUntil) {
+        } else if (!live.length || (this._inUse === false && monotonicMs() < this._lookAt && !this._link.connected())) {
             this._link.close();
         } else {
             this._link.open();
@@ -483,12 +455,18 @@ class TurnGuideSync {
         }
         const on = (p) => status.hud === 1 && status[p.flag] === 1;
         const inUse = live.some(on);
-        if (inUse !== this._inUse) {
-            this._inUse = inUse;
-            if (!inUse && !page) {
+        if (inUse) {
+            this._lookMs = this._firstLookMs;
+        } else {
+            if (this._inUse === undefined || monotonicMs() >= this._lookAt) {
+                this._lookAt = monotonicMs() + this._lookMs;
+                this._lookMs = Math.min(this._lookMs * 2, this._lookMaxMs);
+            }
+            if (!page) {
                 this._link.close();
             }
         }
+        this._inUse = inUse;
         live.filter((p) => on(p) !== p.on).forEach((p) => {
             p.on = on(p);
             p.sent = null;
@@ -509,7 +487,7 @@ class TurnGuideSync {
     _tell(channel, p, fields) {
         const msg = Object.assign({ cmd: p.cmd }, fields || p.empty);
         const key = `${channel.name}:${JSON.stringify(msg)}`;
-        const now = Date.now();
+        const now = monotonicMs();
         if (key === p.sent && (!fields || now - p.sentAt < this._resendMs)) {
             return;
         }
@@ -535,7 +513,7 @@ class TurnGuideSync {
     _failed(p, err) {
         p.fails++;
         const wait = p.fails >= 5 ? this._failLongWaitMs : p.fails >= 2 ? this._failWaitMs : 0;
-        p.readAt = Date.now() + wait;
+        p.readAt = monotonicMs() + wait;
         if (p.fails === 1 || p.fails === 2 || p.fails === 5) {
             this._log.info(`${p.label}: no ${p.thing} read (${err && err.message})${wait ? `; read again in ${Math.round(wait / 1000)} s` : ''}`);
         }
@@ -549,9 +527,9 @@ class TurnGuideSync {
         const seen = JSON.stringify(value);
         if (seen !== p.seen) {
             p.seen = seen;
-            p.seenAt = Date.now();
+            p.seenAt = monotonicMs();
         }
-        return Date.now() - p.seenAt >= this._staleMs;
+        return monotonicMs() - p.seenAt >= this._staleMs;
     }
 
     _read(channel, p) {
@@ -570,7 +548,7 @@ class TurnGuideSync {
             const now = this._stopped ? null : this._channel();
             const value = r ? r[p.key] : null;
             const fields = this._stale(p, value) ? null : p.word(value, (now || channel).miles);
-            p.readAt = Date.now() + (fields ? 0 : this._idleMs - this._pollMs);
+            p.readAt = monotonicMs() + (fields ? 0 : this._idleMs - this._pollMs);
             this._notes(now, p);
             if (now && now.name === channel.name && now.using.indexOf(p) >= 0) {
                 this._tell(now, p, fields);
@@ -591,7 +569,7 @@ class TurnGuideSync {
         }
         const channel = this._channel();
         if (channel) {
-            channel.using.filter((p) => !p.reading && Date.now() >= p.readAt).forEach((p) => this._read(channel, p));
+            channel.using.filter((p) => !p.reading && monotonicMs() >= p.readAt).forEach((p) => this._read(channel, p));
         }
         this._timer = setTimeout(() => this._tick(), this._pollMs);
     }

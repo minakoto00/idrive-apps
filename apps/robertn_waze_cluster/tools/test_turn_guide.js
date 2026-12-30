@@ -280,7 +280,7 @@ async function main() {
     });
     await check('the reader: no ProjectedModeGuiding: said once in the notes, the turn and Guidance\'s lanes as before', async () => {
         const b = builders({ reply: () => reply('STRAIGHT_ON'), lanes: () => LANES, noPhoneLanes: true });
-        const r = turnReader(b, quiet(), { readMs: 200 });
+        const r = turnReader(b, quiet(), { readMs: 200, graceMs: 0 });
         assert.deepStrictEqual(await r.read(), { card: card('straight', '200 m', 's*,r') });
         await r.read();
         const notes = r.takeNotes().filter((n) => n.startsWith('lanes phone: '));
@@ -294,13 +294,35 @@ async function main() {
         for (const o of [{ noEvents: true }, { noCall: true }]) {
             const b = builders(Object.assign({ reply: () => reply('RIGHT') }, o));
             const log = quiet();
-            const r = turnReader(b, log, { readMs: 200 });
+            const r = turnReader(b, log, { readMs: 200, graceMs: 0 });
             assert.deepStrictEqual(await r.read(), { none: true });
             assert.deepStrictEqual(await r.read(), { none: true });
             assert.strictEqual(b.built.filter((x) => x === `${EVENTS_IFACE} ${INSTANCE}`).length, 1);
             assert.strictEqual(b.calls.length, 0);
             assert.strictEqual(log.lines.filter((l) => /^warn: turn card: /.test(l)).length, 1, log.lines.join('\n'));
         }
+    });
+    await check('the reader: the guidance list refused as the car starts: a failed read, noted once, built again; the turn once it is there', async () => {
+        const o = { reply: () => reply('RIGHT'), noEvents: true };
+        const b = builders(o);
+        const log = quiet();
+        const r = turnReader(b, log, { readMs: 200, retryMs: 20, retryMaxMs: 20 });
+        for (let i = 0; i < 3; i++) {
+            await assert.rejects(r.read(), /no interface configuration/);
+            await sleep(30);
+        }
+        o.noEvents = false;
+        assert.deepStrictEqual(await r.read(), { card: card('right') });
+        assert.deepStrictEqual(r.takeNotes().filter((n) => /refused/.test(n)), ['GuidanceEventList refused at first; tried again']);
+        assert.ok(!log.lines.some((l) => /^warn/.test(l)), log.lines.join('\n'));
+    });
+    await check('the reader: a guidance list refused past the grace, counted from the first try and not from the reader\'s start: none', async () => {
+        const b = builders({ reply: () => reply('RIGHT'), noEvents: true });
+        const r = turnReader(b, quiet(), { readMs: 200, retryMs: 20, retryMaxMs: 20, graceMs: 60 });
+        await sleep(100);
+        await assert.rejects(r.read(), /no interface configuration/);
+        await sleep(80);
+        assert.deepStrictEqual(await r.read(), { none: true });
     });
     await check('the reader: a call that fails, or navigation not available, is a failed read, tried again at the next', async () => {
         const o = { reply: () => reply('RIGHT'), callFails: true };
@@ -350,11 +372,24 @@ async function main() {
         assert.deepStrictEqual((await etaReader(b, quiet(), { readMs: 200 }).read()).trip.finalDestinationInfo, dest());
         for (const o of [{ noWaypoints: true, noFinal: true }, { noPhoneLanes: true, noLanes: true }]) {
             const log = quiet();
-            const r = etaReader(builders(o), log, { readMs: 200 });
+            const r = etaReader(builders(o), log, { readMs: 200, graceMs: 0 });
             assert.deepStrictEqual(await r.read(), { none: true });
             assert.deepStrictEqual(await r.read(), { none: true });
             assert.strictEqual(log.lines.filter((l) => /^warn: arrival: /.test(l)).length, 1, log.lines.join('\n'));
         }
+    });
+    await check('the trip: the phone\'s service refused as the car starts: BMW\'s field meanwhile, the phone\'s once it is there; neither: a failed read', async () => {
+        const o = { noPhoneLanes: true, waypoints: () => [dest()], final: () => dest({ travelTime: 60 }) };
+        const r = etaReader(builders(o), quiet(), { readMs: 200, retryMs: 20, retryMaxMs: 20 });
+        for (let i = 0; i < 5; i++) {
+            assert.deepStrictEqual((await r.read()).trip.finalDestinationInfo, dest({ travelTime: 60 }));
+            await sleep(5);
+        }
+        assert.deepStrictEqual(r.takeNotes().filter((n) => /waypoints|refused/.test(n)), ['ProjectedModeGuiding refused at first; tried again']);
+        o.noPhoneLanes = false;
+        await sleep(30);
+        assert.deepStrictEqual((await r.read()).trip.waypoints, [dest()]);
+        await assert.rejects(etaReader(builders({ noPhoneLanes: true, noFinal: true }), quiet(), { readMs: 200 }).read(), /not read/);
     });
     await check('the trip\'s notes: each new waypoints value, cut to NOTE_VALUE_MAX, never where the destination is, ' +
             'at most one every noteEveryMs', async () => {
@@ -395,7 +430,7 @@ async function main() {
     };
     /* a sync with a fake turn reader (state.card), and a fake trip reader (tripState.trip) when tripState is given */
     const make = (state, more, tripState) => {
-        const link = new RenderLink({ path: RENDER, retryMs: 50, busyMs: 150 });
+        const link = new RenderLink({ path: RENDER, retryMs: 50, busyMs: 150, reopenMs: 20 });
         const control = new WazeClusterControl({ renderPath: RENDER, patchPath: PATCH, retryMs: 50, log: quiet() });
         const reader = fakeReader(state);
         const trips = tripState ? fakeReader(tripState, 'trip') : undefined;

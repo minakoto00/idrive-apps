@@ -258,7 +258,7 @@ function runSource() {
         // Keep startup's stale-code sweep away from other runs and the user's files.
         if (parent && parent.filename === entry) {
             if (request === 'fs') return { ...fs, existsSync: (p) => p !== '/dev/shm' && fs.existsSync(p) };
-            if (request === 'os') return { tmpdir: () => qrRoot };
+            if (request === 'os') return { tmpdir: () => qrRoot, uptime: () => 90 };
         }
         return FAKE_MODULES[request] || load.call(this, request, parent, isMain);
     };

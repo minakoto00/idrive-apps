@@ -185,6 +185,9 @@ jobs:
       - run: node apps/robertn_waze_cluster/tools/test_turn_decode.js
       - run: node apps/robertn_waze_cluster/tools/test_eta_decode.js
       - run: node apps/robertn_waze_cluster/tools/test_turn_guide.js
+      - run: node apps/robertn_waze_cluster/tools/test_car_start.js
+      - run: node apps/robertn_waze_cluster/tools/test_car_start_page.js
+      - run: WOC_PAGE_HMI=ID8 node apps/robertn_waze_cluster/tools/test_car_start_page.js
       - run: node apps/robertn_waze_cluster/tools/test_i18n.js
 
   waze-on-cluster-x86:

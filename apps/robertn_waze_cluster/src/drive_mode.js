@@ -9,7 +9,7 @@
  * statusFESVehicleDynamicSwitchHMI, its actualValueModeDrivingExperience),
  * read-only, and takes the head unit's notification of each change where
  * the field has one. No mode counts only when the head unit has no FES
- * proxy or no such field, for good: the HUD map then stays shown in every
+ * proxy (typed_proxy.js) or no such field, for good: the HUD map then stays shown in every
  * mode. A read that fails, times out or gives no mode changes nothing, and
  * a proxy that is slow to set up or fails to start is set up again later.
  *
@@ -20,17 +20,21 @@
  * for 90 s only, so a mode this no longer reports never keeps the map away;
  * its end once. It goes through the page's own render connection while the
  * page is open (it owns the render's control socket), else through the
- * app's background connection while that is up (render_link.js: the turn
- * card keeps it), else through a short connection of its own, whose first
- * status line says whether the setting is in use. Not in use, nothing is told and no connection made until the
- * page's status says otherwise or recheck() (another driver profile's
- * settings may be in effect). The render down or owned by another is tried
- * again at the next read.
+ * app's background connection (render_link.js), which connects for it when
+ * it is not up and waits for a render that is down or owned by another.
+ * Without one it takes a short connection of its own, whose first status
+ * line says whether the setting is in use; the render down or owned by
+ * another is then tried again at the next read. Not in use, nothing is told
+ * and no connection made until the status of the page's or of the
+ * background connection says otherwise, or recheck() (another driver
+ * profile's settings may be in effect).
  */
 'use strict';
 
 const net = require('net');
+const { monotonicMs } = require('./clock.js');
 const { within } = require('./profile_sync.js');
+const { lazyProxy } = require('./typed_proxy.js');
 const { RENDER_PATH } = require('./waze_cluster_control.js');
 
 /* the mode is read this often beside the head unit's notifications */
@@ -43,14 +47,13 @@ const RENDER_HOLD_MS = 800;
 /* how many different values of the mode are logged */
 const SEEN_MAX = 16;
 const READ_MS = 3000;
-/* a proxy that failed to start: set up again after this, then less often */
-const SETUP_RETRY_MS = 10000;
-const SETUP_RETRY_MAX_MS = 300000;
 const IFACE = 'de.bmw.infotainment.drivingexcitement.FES';
 const INSTANCE = '1';
 const FIELD = 'statusFESVehicleDynamicSwitchHMI';
 const MEMBER = 'actualValueModeDrivingExperience';
 const NONE = null;
+/* what waits to be told through the background connection */
+const POST_KEY = 'drive';
 
 /* The driving experience switch's modes on the wire, as idrive7-apps'
  * Redline reads them on cars (its hud.js, driveModeOf): 1-3 Sport, Sport+
@@ -88,27 +91,23 @@ function modeIn(value) {
  * read() -> Promise<mode | NONE>, NONE only without the proxy or the field,
  * for good; rejected when the read gives nothing to go by. onChange(fn):
  * fn(mode) at each change the head unit notifies. options: readMs,
- * retryMs, retryMaxMs. */
+ * retryMs, retryMaxMs, graceMs. */
 function driveModeReader(someipBuilders, log, options) {
     const o = options || {};
     const readMs = o.readMs || READ_MS;
-    const retryMax = o.retryMaxMs || SETUP_RETRY_MAX_MS;
-    let retryMs = o.retryMs || SETUP_RETRY_MS;
-    let proxy = null;
-    let none = false;
-    let starting = null;
-    let retryAt = 0;
     let changed = null;
-    const noMode = (why) => {
-        none = true;
-        log.warn(`driving mode: ${why}; the HUD map stays shown in every mode`);
-        return null;
-    };
+    let subscribed = false;
+    const setUp = lazyProxy(someipBuilders, IFACE, INSTANCE, {
+        usable: (p) => !!p && !!p[FIELD] && typeof p[FIELD].getValue === 'function',
+        missing: (why) => log.warn(`driving mode: ${why}; the HUD map stays shown in every mode`),
+        refused: () => log.info(`driving mode: ${IFACE} refused at first; tried again`),
+        setupMs: readMs, retryMs: o.retryMs, retryMaxMs: o.retryMaxMs, graceMs: o.graceMs });
     /* the head unit's notifications, where the field has them; the reads go on either way */
     const subscribe = (p) => {
-        if (typeof p[FIELD].subscribe !== 'function') {
+        if (subscribed || typeof p[FIELD].subscribe !== 'function') {
             return;
         }
+        subscribed = true;
         Promise.resolve()
             .then(() => p[FIELD].subscribe((v) => {
                 const m = modeIn(v);
@@ -118,45 +117,11 @@ function driveModeReader(someipBuilders, log, options) {
             }))
             .catch((e) => log.info(`driving mode: no notifications (${e && e.message}); read every few seconds`));
     };
-    /* null for good when the head unit has no such proxy or field */
-    const setUp = () => {
-        if (proxy || none) {
-            return Promise.resolve(proxy);
-        }
-        if (starting) {
-            return starting;
-        }
-        if (Date.now() < retryAt) {
-            return Promise.reject(new Error(`${IFACE} proxy: set up again later`));
-        }
-        starting = within(Promise.resolve()
-            .then(() => someipBuilders.buildTypedProxy(IFACE, INSTANCE))
-            .then((p) => {
-                if (!p || !p[FIELD] || typeof p[FIELD].getValue !== 'function') {
-                    return noMode(`no ${FIELD}`);
-                }
-                return p.init().then(() => p);
-            }, (e) => noMode(`no ${IFACE} proxy (${e && e.message})`)), readMs, `${IFACE} proxy`)
-            .then((p) => {
-                starting = null;
-                proxy = p;
-                if (p) {
-                    subscribe(p);
-                }
-                return p;
-            }, (e) => {
-                starting = null;
-                retryAt = Date.now() + retryMs;
-                log.info(`driving mode: ${e && e.message}; set up again in ${Math.round(retryMs / 1000)} s`);
-                retryMs = Math.min(retryMs * 2, retryMax);
-                throw e;
-            });
-        return starting;
-    };
     const read = () => setUp().then((p) => {
         if (!p) {
             return NONE;
         }
+        subscribe(p);
         return within(Promise.resolve()
             .then(() => p.waitUntilAvailable(readMs))
             .then(() => p[FIELD].getValue()), readMs * 2, `reading ${FIELD}`)
@@ -170,6 +135,9 @@ function driveModeReader(someipBuilders, log, options) {
     });
     return { read, onChange: (fn) => { changed = fn; } };
 }
+
+/* Whether the render's status says the setting is in use. */
+const inUseIn = (status) => status.hud === 1 && status.hud_hide_sport === 1;
 
 /* One command to the render on a connection of its own, sent only while
  * the render's status says the setting is in use: resolves to true (sent),
@@ -198,7 +166,7 @@ function tellOnce(path, msg, statusMs, holdMs) {
                 finish(undefined);
                 return;
             }
-            const inUse = status.hud === 1 && status.hud_hide_sport === 1;
+            const inUse = inUseIn(status);
             if (inUse) {
                 s.write(JSON.stringify(msg) + '\n');
                 setTimeout(() => s.end(), holdMs);
@@ -256,11 +224,15 @@ class DriveModeSync {
         this._seen = [];
         this._timer = null;
         this._stopped = true;
+        this._onStatus = () => this.follow();
     }
 
     start() {
         if (this._stopped && this._reader) {
             this._stopped = false;
+            if (this._link) {
+                this._link.on('status', this._onStatus);
+            }
             this._reader.onChange((mode) => this._take(mode));
             this._poll();
         }
@@ -270,6 +242,10 @@ class DriveModeSync {
         this._stopped = true;
         clearTimeout(this._timer);
         this._timer = null;
+        if (this._link) {
+            this._link.removeListener('status', this._onStatus);
+            this._link.drop(POST_KEY);
+        }
     }
 
     /* False once the head unit is known to have no driving mode to read:
@@ -299,7 +275,7 @@ class DriveModeSync {
             this._told = false;
             return;
         }
-        const due = this.sport ? !this._told || Date.now() - this._toldAt >= this._resendMs : this._told;
+        const due = this.sport ? !this._told || monotonicMs() - this._toldAt >= this._resendMs : this._told;
         if (due) {
             this._tell(up && up.inUse ? up.send : null);
         }
@@ -316,12 +292,12 @@ class DriveModeSync {
         }
         const l = this._link;
         if (l && l.connected()) {
-            return { inUse: l.status.hud === 1 && l.status.hud_hide_sport === 1, send: (m) => l.send(m) };
+            return { inUse: inUseIn(l.status), send: (m) => l.send(m) };
         }
         return null;
     }
 
-    /* send: a connection that is up; null: a short one of its own. */
+    /* send: a connection that is up; null: the background connection made for it, else a short one of its own. */
     _tell(send) {
         const sport = this.sport;
         const msg = { cmd: 'drive', sport: sport ? '1' : '0' };
@@ -330,11 +306,30 @@ class DriveModeSync {
                 this._log.info(`driving mode: the render told the car is ${sport ? 'in' : 'not in'} a Sport mode`);
             }
             this._told = sport;
-            this._toldAt = Date.now();
+            this._toldAt = monotonicMs();
         };
         if (send) {
+            if (this._link) {
+                this._link.drop(POST_KEY);
+            }
             send(msg);
             sent();
+            return;
+        }
+        if (this._link) {
+            let done = false;
+            this._link.post(POST_KEY, (status) => {
+                /* the mode may have changed while this waited: follow() then tells what is due */
+                if (done || this.sport !== sport) {
+                    return [];
+                }
+                done = true;
+                this._inUse = inUseIn(status);
+                if (this._inUse) {
+                    sent();
+                }
+                return this._inUse ? [msg] : [];
+            });
             return;
         }
         this._telling = true;

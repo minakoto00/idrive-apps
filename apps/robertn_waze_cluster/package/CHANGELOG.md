@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+The head unit starts the app by itself with the car, and again when it stops
+(not yet confirmed on a car). The turn card, the arrival, Hide HUD map in
+Sport mode and a driver's own settings no longer wait for the app to be
+opened. They can come a minute or two after the car starts, later than the
+map. The app now stays in memory while the car is on. Its page never opens
+by itself, and is set up when the tile is pressed even if the head unit
+handed the app its screen late. The app also no longer gives up on the
+navigation, the driving mode or the driver profile when the head unit is
+still starting, and a driver's settings that could not be told to the map's
+service then are told once they can be. While a driver has own settings, the
+app never falls back to the shared ones because it cannot read the driver.
+How the app was started goes into the logs that Save logs collects.
+
 Hide HUD map in Sport mode, a checkbox in HUD. Ticked, the HUD map is
 hidden while the car is in a Sport driving mode (Sport, Sport+, Sport
 Individual or XtraBoost) and comes back in any other mode; the cluster's

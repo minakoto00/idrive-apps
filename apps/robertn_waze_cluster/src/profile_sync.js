@@ -23,7 +23,11 @@
  * the shared ones, in effect and saves them for the render's next start;
  * when the render is to follow, this moves it to them: through the page's
  * own render connection while the page is open (it owns the render's
- * control socket), else through a short connection of its own. setOwn(on)
+ * control socket), else through the app's background connection
+ * (render_link.js, which waits for a render that is down or owned by
+ * another), without one through a short connection of its own. The first
+ * answer after the app starts moves a render that shows others even when
+ * patchd changed nothing: it may have missed them before. setOwn(on)
  * asks patchd {"cmd":"profile-own","id","on"} the same way, for the Own
  * settings for this driver checkbox, after checking the driver again.
  * A missing reply leaves the set unknown until patchd confirms it.
@@ -54,7 +58,8 @@
 
 const EventEmitter = require('events');
 const net = require('net');
-const { RENDER_PATH, PATCH_PATH, renderCommands } = require('./waze_cluster_control.js');
+const { monotonicMs } = require('./clock.js');
+const { RENDER_PATH, PATCH_PATH, renderCommands, renderShows } = require('./waze_cluster_control.js');
 
 const POLL_MS = 1000;
 /* Backoff multipliers over POLL_MS when no user is signed in or reads fail:
@@ -65,7 +70,7 @@ const READ_RETRY_MS = 300;
 const READ_MS = 3000;
 /* a proxy that failed to start: set up again after this, then less often */
 const SETUP_RETRY_MS = 10000;
-const SETUP_RETRY_MAX_MS = 300000;
+const SETUP_RETRY_MAX_MS = 30000;
 const REPLY_MS = 3000;
 const NO_ANSWER_MS = 10000;
 const NO_ANSWER_MAX_MS = 300000;
@@ -74,6 +79,11 @@ const LOAD_TRIES = 4;
 /* reads in a row that fail or give no profile id before the profile counts
  * as unreadable */
 const UNREADABLE_READS = 3;
+/* a proxy refused this soon after the first try may be the head unit still
+ * starting: set up again, as one that failed to start */
+const SETUP_GRACE_MS = 180000;
+/* and later than that this seldom, while a driver has own settings */
+const SETUP_LATE_RETRY_MS = 300000;
 /* how long a short render connection stays for its commands */
 const RENDER_HOLD_MS = 800;
 const IFACE = 'de.bmw.infotainment.personalization.SessionManager';
@@ -102,7 +112,10 @@ function idOf(v) {
  * good; rejected when the read gives nothing to go by. read.watch(cb): cb(id)
  * for each valid id the proxy's EVENT sends, from the first read that gives
  * one on (a proxy without the event sends none). options: readMs, retryMs
- * (also the subscription's first retry), retryMaxMs. */
+ * (also the subscription's first retry), retryMaxMs, graceMs, lateRetryMs,
+ * anyOwn() -> Promise<whether any driver has own settings> (anyOwnSettings by default):
+ * a proxy refused past graceMs is NONE only when none has. With own settings
+ * there, or no answer, the driver is not known and nothing may change. */
 function sessionReader(someipBuilders, log, options) {
     const o = options || {};
     const readMs = o.readMs || READ_MS;
@@ -112,6 +125,8 @@ function sessionReader(someipBuilders, log, options) {
     let none = false;
     let starting = null;
     let retryAt = 0;
+    let firstAt = 0;
+    const graceMs = o.graceMs === undefined ? SETUP_GRACE_MS : o.graceMs;
     const warned = {};
     const watchers = [];
     const subWatchers = [];
@@ -129,9 +144,10 @@ function sessionReader(someipBuilders, log, options) {
         if (starting) {
             return starting;
         }
-        if (Date.now() < retryAt) {
+        if (monotonicMs() < retryAt) {
             return Promise.reject(new Error(`${IFACE} proxy: set up again later`));
         }
+        firstAt = firstAt || monotonicMs();
         starting = within(Promise.resolve()
             .then(() => someipBuilders.buildTypedProxy(IFACE, INSTANCE))
             .then((p) => {
@@ -142,9 +158,16 @@ function sessionReader(someipBuilders, log, options) {
                 }
                 return p.init().then(() => p);
             }, (e) => {
-                none = true;
-                warn('none', `no ${IFACE} proxy (${e && e.message}); the map settings are shared`);
-                return null;
+                if (monotonicMs() - firstAt < graceMs) throw e;
+                return (o.anyOwn || anyOwnSettings)().then((own) => {
+                    if (own !== false) {
+                        retryMs = o.lateRetryMs || SETUP_LATE_RETRY_MS;
+                        throw e;
+                    }
+                    none = true;
+                    warn('none', `no ${IFACE} proxy (${e && e.message}); the map settings are shared`);
+                    return null;
+                });
             }), readMs, `${IFACE} proxy`)
             .then((p) => {
                 starting = null;
@@ -152,9 +175,9 @@ function sessionReader(someipBuilders, log, options) {
                 return p;
             }, (e) => {
                 starting = null;
-                retryAt = Date.now() + retryMs;
+                retryAt = monotonicMs() + retryMs;
                 log.info(`driver profiles: ${e && e.message}; set up again in ${Math.round(retryMs / 1000)} s`);
-                retryMs = Math.min(retryMs * 2, retryMax);
+                retryMs = Math.max(retryMs, Math.min(retryMs * 2, retryMax));
                 throw e;
             });
         return starting;
@@ -173,7 +196,7 @@ function sessionReader(someipBuilders, log, options) {
     let subId = null;
     const subscribe = (p) => {
         const ev = p[EVENT];
-        if (sub !== 'none' || Date.now() < subAt || !ev || typeof ev.subscribe !== 'function') {
+        if (sub !== 'none' || monotonicMs() < subAt || !ev || typeof ev.subscribe !== 'function') {
             return;
         }
         sub = 'asking';
@@ -196,7 +219,7 @@ function sessionReader(someipBuilders, log, options) {
                 subWatchers.forEach((cb) => cb());
             }, (e) => {
                 sub = 'none';
-                subAt = Date.now() + subRetryMs;
+                subAt = monotonicMs() + subRetryMs;
                 warn('event', `${EVENT} not subscribed (${e && e.message}); asked again later`);
                 subRetryMs = Math.min(subRetryMs * 2, retryMax);
             });
@@ -277,6 +300,12 @@ function askOnce(path, obj, done, ms) {
     });
 }
 
+/* Whether patchd says any driver has own map settings; undefined: not said. */
+function anyOwnSettings(path) {
+    return askOnce(path || PATCH_PATH, { cmd: 'status' }, (m) => m.ev === 'status' && 'own_settings' in m, REPLY_MS / 2)
+        .then((m) => (m ? m.own_settings : undefined));
+}
+
 class ProfileSync extends EventEmitter {
     /* options: control (the page's WazeClusterControl), log, readProfile
      * (with watch(cb) when it can send a change), patchPath, renderPath,
@@ -309,6 +338,7 @@ class ProfileSync extends EventEmitter {
         this._loading = false;      /* the page's load runs */
         this._loadTries = 0;
         this._failed = 0;           /* reads in a row that gave nothing to go by */
+        this._unsent = true;        /* the render may show other settings than patchd's: at the start, and while they wait for it */
         this._switches = 0;         /* events taken: a read begun before the last is older than it */
         this._retryAt = 0;
         this._chain = Promise.resolve();
@@ -358,17 +388,17 @@ class ProfileSync extends EventEmitter {
                 this._pollStep = 0;
             }
             if (this._failed === 0 && this._retryAt > 0) {
-                delay = Math.min(delay, Math.max(0, this._retryAt - Date.now()));
+                delay = Math.min(delay, Math.max(0, this._retryAt - monotonicMs()));
             }
             this._timer = setTimeout(() => this._poll(false), delay);
             return;
         }
         this._pollStep = 0;
         if (this._confirmed !== undefined && this.profile !== this._confirmed) {
-            const delay = this._retryAt > Date.now() ? this._retryAt - Date.now() : this._pollMs;
+            const delay = this._retryAt > monotonicMs() ? this._retryAt - monotonicMs() : this._pollMs;
             this._timer = setTimeout(() => {
                 this._timer = null;
-                if (!this._stopped && this._confirmed !== undefined && this.profile !== this._confirmed && Date.now() >= this._retryAt) {
+                if (!this._stopped && this._confirmed !== undefined && this.profile !== this._confirmed && monotonicMs() >= this._retryAt) {
                     this._ask({ cmd: 'profile', id: this._confirmed });
                 } else {
                     this._schedule(false);
@@ -389,6 +419,7 @@ class ProfileSync extends EventEmitter {
         this._stopped = true;
         clearTimeout(this._timer);
         this._timer = null;
+        if (this._link) this._link.drop('settings');
     }
 
     /* patchd has the profile that counts in effect (NONE too: no profile
@@ -469,6 +500,7 @@ class ProfileSync extends EventEmitter {
             this._noAnswerMs = this._retryMs;
             this._pollStep = 0;
             this._loadTries = 0;
+            if (this._link) this._link.drop('settings');   /* the page brings them */
             if (!this._loading) {
                 this._loading = true;
                 this.emit('change');
@@ -528,16 +560,17 @@ class ProfileSync extends EventEmitter {
     _take(id, tell, switches) {
         if (switches !== undefined && switches !== this._switches) {
             /* the read began before an event since: the event's id stands */
-            return tell && Date.now() >= this._retryAt ? this._ask({ cmd: 'profile', id: this._confirmed }) : undefined;
+            return tell && monotonicMs() >= this._retryAt ? this._ask({ cmd: 'profile', id: this._confirmed }) : undefined;
         }
         const was = this.unreadable();
         this._failed = 0;
         if (id !== this._confirmed || was) {
             this._pollStep = 0;
             this._confirmed = id;
+            if (this._link) this._link.drop('settings');   /* another driver's */
             this.emit('change');
         }
-        if ((tell || id !== this.profile) && Date.now() >= this._retryAt) {
+        if ((tell || id !== this.profile) && monotonicMs() >= this._retryAt) {
             return this._ask({ cmd: 'profile', id });
         }
         return undefined;
@@ -615,7 +648,7 @@ class ProfileSync extends EventEmitter {
                             this.profile = undefined;
                             this.own = null;
                             /* no answer outside a page load: asked again after a backoff */
-                            this._retryAt = r === null && !this._loading ? Date.now() + this._noAnswerMs : 0;
+                            this._retryAt = r === null && !this._loading ? monotonicMs() + this._noAnswerMs : 0;
                             if (this._retryAt) {
                                 this._noAnswerMs = Math.min(this._noAnswerMs * 2, this._retryMaxMs);
                             }
@@ -639,22 +672,31 @@ class ProfileSync extends EventEmitter {
     /* The render to the settings stored for the profile in effect: through
      * the page's render connection while the page is open, where it shows
      * others (unless the page wrote one after asking), once it is up;
-     * else, when they changed, through the app's background connection
-     * while it is up, else a short one of its own. Resolves once
+     * else, when they changed or at the first answer since the start,
+     * through the app's background connection, once it is up and if their
+     * driver is still the one that counts then; without that connection,
+     * when they changed, a short one of its own. Resolves once
      * the page's render shows them. */
     _toRender(s, changed, writes) {
         const c = this._control;
+        const link = this._link;
         if (c && c.isOpen()) {
+            this._unsent = false;
             return changed || c.writes === writes ? c.showStored(s, changed) : undefined;
         }
-        if (!changed) {
+        if (link && (changed || this._unsent)) {
+            const id = this.profile;
+            this._unsent = true;
+            link.post('settings', (status) => {
+                if (id !== this.profile || id !== this._confirmed) return [];
+                this._unsent = false;
+                return renderShows(status, s) ? [] : renderCommands(s);
+            });
+        }
+        if (!changed || link) {
             return undefined;
         }
         const cmds = renderCommands(s);
-        if (this._link && this._link.connected()) {
-            cmds.forEach((m) => this._link.send(m));
-            return undefined;
-        }
         /* the render down or owned by another: its next start reads the saved settings */
         const sock = net.connect(this._renderPath);
         const end = setTimeout(() => sock.destroy(), RENDER_HOLD_MS * 3);
@@ -668,4 +710,4 @@ class ProfileSync extends EventEmitter {
     }
 }
 
-module.exports = { ProfileSync, sessionReader, within, IFACE, INSTANCE, FIELD };
+module.exports = { ProfileSync, sessionReader, anyOwnSettings, within, IFACE, INSTANCE, FIELD };

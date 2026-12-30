@@ -51,8 +51,9 @@ below apply to iDrive 7. BMW controls these features on iDrive 8.
 - If a **Status** isn't `Patched` after the restart, see
   [If the map doesn't show](#if-the-map-doesnt-show).
 - Updates keep it on.
-- The map shows whenever your phone sends it. The app doesn't need to be
-  open.
+- The map shows whenever your phone sends it. You don't need to open the
+  app, also not for the turn card, the arrival or hiding the HUD map in Sport
+  mode. These can take a minute or two to appear after the car starts.
 
 ### Do I need to press Patch or Remove patch?
 

@@ -20,6 +20,7 @@
  */
 'use strict';
 
+const { monotonicMs } = require('./clock.js');
 const { within } = require('./profile_sync.js');
 
 const LANES_FAILS = 3;
@@ -39,10 +40,11 @@ function valueText(v) {
 }
 
 /* A source that notes as label ("lanes guidance", "waypoints"): proxy() ->
- * Promise<proxy | null> (null: none, for good), field the field read,
+ * Promise<proxy | null> (null: none, for good; refused: typed_proxy.js), field the field read,
  * note(text) the notes. options: readMs, lanesWaitMs, noteEveryMs, shown
  * (a value as noted). read() -> Promise<{ ok, value } | { ok: false, none:
- * true }>, never rejected; missing(why) is for proxy()'s set-up to call
+ * true } | { ok: false, refused: true }>, never rejected, refused while the
+ * head unit still refuses the proxy (not a failed read); missing(why) is for proxy()'s set-up to call
  * once. */
 function fieldSource(label, field, proxy, note, options) {
     const o = options || {};
@@ -56,19 +58,22 @@ function fieldSource(label, field, proxy, note, options) {
     let notedAt = -Infinity;
 
     const failed = (e) => {
+        if (e && e.refused) {
+            return { ok: false, refused: true };
+        }
         fails++;
         if (fails === 1 && fails < LANES_FAILS) {
             note(`${label}: read failed (${e && e.message})`);
         }
         if (fails >= LANES_FAILS) {
             fails = 0;
-            pausedUntil = Date.now() + waitMs;
+            pausedUntil = monotonicMs() + waitMs;
             note(`${label}: failed ${LANES_FAILS} times in a row; not read for ${Number((waitMs / 1000).toFixed(1))} s`);
         }
         return { ok: false };
     };
     const read = () => {
-        if (Date.now() < pausedUntil) {
+        if (monotonicMs() < pausedUntil) {
             return Promise.resolve({ ok: false });
         }
         return Promise.resolve()
@@ -83,9 +88,9 @@ function fieldSource(label, field, proxy, note, options) {
                     .then((value) => {
                         fails = 0;
                         const text = valueText(shown(value));
-                        if (text !== lastText && Date.now() - notedAt >= everyMs) {
+                        if (text !== lastText && monotonicMs() - notedAt >= everyMs) {
                             lastText = text;
-                            notedAt = Date.now();
+                            notedAt = monotonicMs();
                             note(`${label}: ${text}`);
                         }
                         return { ok: true, value };
